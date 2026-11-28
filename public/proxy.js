@@ -368,9 +368,15 @@
         try {
           if (!isDocNav) return remote;
           const h = remote.hostname;
-          const isGoogle = /(^|\.)google\.[a-z.]+$/i.test(h) && !/^(apis|accounts|pay|ogs|play)\./i.test(h);
+          const isGoogle = /(^|\.)google\.[a-z.]+$/i.test(h) && !/^(apis|accounts|myaccount|console|admin|pay|ogs|play)\./i.test(h);
           const isYouTube = /(^|\.)youtube\.com$/i.test(h) || h === "youtu.be";
           if (!isGoogle && !isYouTube) return remote;
+          // NEVER touch sign-in / OAuth / account flows — appending hl/gl to an
+          // auth continuation URL (e.g. youtube.com/signin?action_handle_signin=…,
+          // reached after accounts.google.com) breaks Google's redirect handshake
+          // and the sign-in hangs on an endless load. Only plain browsing gets hl/gl.
+          const pathq = (remote.pathname + remote.search).toLowerCase();
+          if (/sign_?in|log_?in|logout|sign_?out|oauth|servicelogin|checkcookie|rotatecookies|\/accounts|continue=|action_handle_signin|response_type=|redirect_uri=|[?&]scope=|service=youtube|\/_\//.test(pathq)) return remote;
           const u = new URL(remote.href);
           let changed = false;
           if (!u.searchParams.has("hl")) { u.searchParams.set("hl", HL); changed = true; }
