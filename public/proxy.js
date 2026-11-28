@@ -334,6 +334,69 @@
         wisp: wispUrl(),
       });
 
+      // Restore Accept-Language on egress. A service-worker proxy never sees a
+      // top-level navigation's Accept-Language — the browser adds it to the real
+      // network request AFTER the SW, so Scramjet re-issues the request through
+      // libcurl WITHOUT it. Targets then can't tell the user's language and fall
+      // back to the egress IP's registered owner (OVH SAS = France) → pages load
+      // in French. We re-add it here, at the transport: libcurl's own fetch isn't
+      // bound by the fetch API's forbidden-header list (which silently drops an
+      // Accept-Language set on a Request), so it actually goes out. Built from the
+      // user's REAL navigator.languages (this runs in the top page), so a French
+      // user still gets French — we only restore what the SW layer dropped, and
+      // never override a request that already carries the header.
+      const ACCEPT_LANG = (() => {
+        try {
+          const ls = (navigator.languages && navigator.languages.length)
+            ? navigator.languages.slice(0, 6)
+            : [navigator.language || "en-US"];
+          return ls
+            .map((l, i) => (i === 0 ? l : `${l};q=${Math.max(0.1, 1 - i * 0.1).toFixed(1)}`))
+            .join(",");
+        } catch { return "en-US,en;q=0.9"; }
+      })();
+      // Google/YouTube ignore Accept-Language and pick the UI language from the
+      // egress IP's geo (OVH's IP block registers to France → their pages come up
+      // in French even with Accept-Language: en). They DO honour the hl/gl query
+      // params, so for a top-level navigation to one of those hosts we add
+      // hl=<lang>&gl=<country> when absent. Scoped to document navigations only
+      // (via Sec-Fetch-Dest) so their XHR/API endpoints are never touched.
+      const PRIMARY_LANG = (ACCEPT_LANG.split(",")[0] || "en-US");
+      const HL = PRIMARY_LANG.split("-")[0] || "en";                 // "en"
+      const GL = (PRIMARY_LANG.split("-")[1] || "US").toUpperCase(); // "US"
+      function geoLangUrl(remote, isDocNav) {
+        try {
+          if (!isDocNav) return remote;
+          const h = remote.hostname;
+          const isGoogle = /(^|\.)google\.[a-z.]+$/i.test(h) && !/^(apis|accounts|pay|ogs|play)\./i.test(h);
+          const isYouTube = /(^|\.)youtube\.com$/i.test(h) || h === "youtu.be";
+          if (!isGoogle && !isYouTube) return remote;
+          const u = new URL(remote.href);
+          let changed = false;
+          if (!u.searchParams.has("hl")) { u.searchParams.set("hl", HL); changed = true; }
+          if (!u.searchParams.has("gl")) { u.searchParams.set("gl", isYouTube ? GL : GL.toLowerCase()); changed = true; }
+          return changed ? u : remote;
+        } catch { return remote; }
+      }
+      const _transportRequest = transport.request.bind(transport);
+      transport.request = function (remote, method, body, headers, signal) {
+        try {
+          let hasLang = false, isDocNav = false;
+          for (const [k, v] of headers) {
+            const lk = String(k).toLowerCase();
+            if (lk === "accept-language") hasLang = true;
+            else if (lk === "sec-fetch-dest" && String(v).toLowerCase() === "document") isDocNav = true;
+          }
+          if (!hasLang) {
+            const entries = [...headers];
+            entries.push(["accept-language", ACCEPT_LANG]);
+            headers = entries;
+          }
+          remote = geoLangUrl(remote, isDocNav);
+        } catch { /* leave request untouched on any surprise */ }
+        return _transportRequest(remote, method, body, headers, signal);
+      };
+
       // NOTE: do NOT disable Scramjet's `sourcemaps` flag to "save CPU" — it's
       // not debug-only. It backs the scramtag rewrite-map that makes
       // Function.prototype.toString() return a function's ORIGINAL source, which
