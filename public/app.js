@@ -186,11 +186,32 @@
       gamesGrid.textContent = "Couldn't load the game list — try again.";
     }
   }
+  // Games are self-contained engine apps (many are Phaser) that assume they own the
+  // viewport and set user-scalable=no on their OWN <meta viewport> — which the browser
+  // IGNORES inside an iframe. In Chrome (which allows visual-viewport zoom) a stray
+  // sub-pixel zoom then feeds the game's scale-manager, which rescales, which nudges
+  // the zoom again → a slow creeping zoom-in. Re-assert the scale lock on the TOP
+  // document's viewport while a game is open, and restore it when the game closes.
+  let _savedViewport = null;
+  function lockViewportZoom(on) {
+    try {
+      const m = document.querySelector('meta[name="viewport"]');
+      if (!m) return;
+      if (on) {
+        if (_savedViewport === null) _savedViewport = m.getAttribute("content");
+        m.setAttribute("content", "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no");
+      } else if (_savedViewport !== null) {
+        m.setAttribute("content", _savedViewport);
+        _savedViewport = null;
+      }
+    } catch (_) {}
+  }
   function playGame(g) {
     gameFrame.src = g.s === "gnmath"
       ? "gm/" + g.file                            // gn-math wrapper (same-origin; SW serves it)
       : "g/games/" + g.slug + "/index.html";      // Seraph game (same-origin; SW serves it)
     gamePlay.hidden = false;
+    lockViewportZoom(true);
   }
   // ---- Fullscreen: blow the game player up to the whole screen (over the nav
   // rail), via the Fullscreen API on the player container so the controls stay. ----
@@ -206,6 +227,7 @@
     if (fsEl()) exitFs();            // drop out of fullscreen before hiding the player
     gamePlay.hidden = true;
     gameFrame.src = "about:blank";
+    lockViewportZoom(false);
   }
   $("#game-back")?.addEventListener("click", closeGame);
 
