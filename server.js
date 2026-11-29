@@ -95,14 +95,30 @@ Object.assign(wisp.options, {
 // socket. NOTE: shared NATs (a whole school behind one IP) are the target
 // audience, so ceilings are deliberately generous — they stop a runaway
 // script/abuser, not a classroom. Login is the exception (brute-force).
+// The client IP for per-IP rate limits + connection caps. SECURITY: CF-Connecting-IP,
+// Fly-Client-IP, and the FIRST X-Forwarded-For entry are all attacker-SPOOFABLE unless
+// this server really sits directly behind that proxy. On the OVH VPS we're behind
+// Caddy, which APPENDS the true client IP as the LAST X-Forwarded-For hop — so trust
+// only that; a client-supplied XFF/CF/Fly header can no longer forge the rate-limit key.
+// HALCYON_CLIENT_IP selects the trusted source per deployment:
+//   "xff-last" (default) last X-Forwarded-For hop (Caddy / any appending reverse proxy)
+//   "cf"                 CF-Connecting-IP   (ONLY when truly fronted by Cloudflare)
+//   "fly"                Fly-Client-IP      (ONLY when truly fronted by Fly)
+//   "socket"             raw socket address (no proxy in front)
+const CLIENT_IP_MODE = (process.env.HALCYON_CLIENT_IP || "xff-last").toLowerCase();
 function clientIp(req) {
-  return (
-    req.headers["cf-connecting-ip"] ||
-    req.headers["fly-client-ip"] ||
-    (req.headers["x-forwarded-for"] || "").split(",")[0].trim() ||
-    (req.socket && req.socket.remoteAddress) ||
-    "?"
-  );
+  const sock = (req.socket && req.socket.remoteAddress) || "?";
+  const xff = (req.headers["x-forwarded-for"] || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const lastHop = xff.length ? xff[xff.length - 1] : sock;
+  switch (CLIENT_IP_MODE) {
+    case "cf": return req.headers["cf-connecting-ip"] || lastHop;
+    case "fly": return req.headers["fly-client-ip"] || lastHop;
+    case "socket": return sock;
+    default: return lastHop; // "xff-last"
+  }
 }
 function makeLimiter(max, windowMs) {
   const hits = new Map(); // ip -> { n, reset }
@@ -215,6 +231,34 @@ const MIME = {
 };
 
 const publicDir = join(__dirname, "public");
+// Cloaked front (deploy/build-vps-front.sh output). When present, the VPS serves
+// this de-signatured, Pass-2b-scrubbed, brand-kept front; otherwise it falls back
+// to the raw public/ shell. The live blocklists/txt still read from publicDir.
+const frontDir = existsSync(join(__dirname, "front-dist", "index.html"))
+  ? join(__dirname, "front-dist")
+  : publicDir;
+// Wisp tunnel path segment. The cloaked build moves the tunnel off "/wisp/" (which
+// on-device filters kill by the literal "wisp") to a random path, recorded in
+// front-dist/.wisppath; HALCYON_WISP_PATH overrides. Defaults to "wisp" (raw front).
+let WISP_SEG = "wisp";
+try {
+  if (frontDir !== publicDir && existsSync(join(frontDir, ".wisppath")))
+    WISP_SEG = readFileSync(join(frontDir, ".wisppath"), "utf8").trim() || "wisp";
+  if (process.env.HALCYON_WISP_PATH) WISP_SEG = String(process.env.HALCYON_WISP_PATH).replace(/[^a-z0-9]/gi, "") || "wisp";
+} catch { /* keep default */ }
+// Runtime static assets (service worker, scram bundle, cloaked app/proxy/style)
+// are inert files and must be fetchable before auth — the SW script fetch in
+// particular doesn't carry the session cookie, so gating it breaks registration.
+// Only HTML navigations (the app shell) and the wisp tunnel stay gated, so this
+// never turns the instance into an open proxy.
+const ASSET_EXT = new Set([".js", ".mjs", ".css", ".wasm", ".svg", ".png", ".ico", ".webp", ".woff", ".woff2", ".json", ".map"]);
+function isPublicStatic(p) {
+  const ext = extname(p).toLowerCase();
+  if (!ext || ext === ".html" || !ASSET_EXT.has(ext)) return false;
+  const safe = normalize(p).replace(/^(\.\.[/\\])+/, "");
+  const fp = join(frontDir, safe);
+  try { return fp.startsWith(frontDir) && existsSync(fp) && statSync(fp).isFile(); } catch { return false; }
+}
 
 // ---- Discord cosmetic ad-block CSS (fetched live, cached) -----------------
 // Disblock-Origin is a CSS userstyle that hides Discord's Nitro/boost upsells
@@ -845,7 +889,8 @@ const server = http.createServer(async (req, res) => {
       path === "/allowlist.txt" ||
       path === "/ai-blocklist.txt" ||
       path === "/removeparams.json" ||
-      path === "/discord-adblock.css";
+      path === "/discord-adblock.css" ||
+      isPublicStatic(path);
 
     // ---- Access gate ----
     if (GATE_ON) {
@@ -947,8 +992,8 @@ const server = http.createServer(async (req, res) => {
     // Static site.
     if (path === "/") path = "/index.html";
     const safe = normalize(path).replace(/^(\.\.[/\\])+/, "");
-    const filePath = join(publicDir, safe);
-    if (filePath.startsWith(publicDir) && existsSync(filePath) && statSync(filePath).isFile()) {
+    const filePath = join(frontDir, safe);
+    if (filePath.startsWith(frontDir) && existsSync(filePath) && statSync(filePath).isFile()) {
       // (/blocklist.txt is handled dynamically above; this serves the rest.)
       return sendFile(res, filePath);
     }
@@ -962,7 +1007,7 @@ const server = http.createServer(async (req, res) => {
 
     // SPA fallback for unknown non-asset routes.
     if (!extname(path)) {
-      return sendFile(res, join(publicDir, "index.html"));
+      return sendFile(res, join(frontDir, "index.html"));
     }
 
     res.writeHead(404, { "Content-Type": "text/plain" });
@@ -982,7 +1027,12 @@ server.on("upgrade", (req, socket, head) => {
   // Same-origin uses the cookie at /wisp/. Cross-origin FRONT links can't use a
   // ?t= query (the wisp transport requires the WS URL to end with "/"), so they
   // pass the session token as a path segment: /wisp/<token>/.
-  const tok = pathOnly.match(/^\/wisp\/([^/]+)\/?$/);
+  // Accept the tunnel on BOTH the random same-origin path (WISP_SEG) and the
+  // stable "/wisp/" — cross-origin fronts/relays translate their own random path
+  // to "/wisp/" server-side (the filter never sees it), so the backend must keep
+  // honoring "/wisp/" or every cross-origin mirror breaks.
+  const SEGS = WISP_SEG === "wisp" ? "wisp" : "(?:wisp|" + WISP_SEG + ")";
+  const tok = pathOnly.match(new RegExp("^/" + SEGS + "/([^/]+)/?$"));
   const pathToken = tok ? tok[1] : null;
   const authed = isAuthed(req) || (pathToken ? verifySession(pathToken) : false);
   if (GATE_ON && !authed) {
@@ -990,7 +1040,7 @@ server.on("upgrade", (req, socket, head) => {
     socket.destroy();
     return;
   }
-  if (!(pathOnly.endsWith("/wisp/") || pathToken)) {
+  if (!(pathOnly.endsWith("/wisp/") || pathOnly.endsWith("/" + WISP_SEG + "/") || pathToken)) {
     socket.end();
     return;
   }
