@@ -1,0 +1,5 @@
+cron:
+- description: "refresh Halcyon mirror health (probe beacon)"
+  url: /cron/refresh
+  target: ops
+  schedule: every 15 minutes

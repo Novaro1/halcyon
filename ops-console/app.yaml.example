@@ -1,0 +1,16 @@
+runtime: python312
+entrypoint: gunicorn -b :$PORT main:app
+instance_class: F1
+service: ops
+automatic_scaling:
+  max_instances: 2
+env_variables:
+  # the gate /bot/links endpoint WITH the ?key=<BOT_LINKS_SECRET> (gives gate-KV write access)
+  GATE_LINKS_URL: "https://<gate-host>/bot/links?key=<BOT_LINKS_SECRET>"
+  FF_KEY: "<filter-fleet-api-key>"        # from ~/filters/.api-key
+  OPS_PASSWORD: "<a-strong-password>"      # login password
+  FLASK_SECRET: "<random-hex>"             # openssl rand -hex 24
+handlers:
+- url: /.*
+  script: auto
+  secure: always
