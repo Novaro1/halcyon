@@ -10,6 +10,20 @@ It runs the same deep health check as the bot (`../bot/health.js`) against the
 and posts to a Discord **webhook** on confirmed state changes. No bot token — just a
 webhook URL, so there's nothing sensitive beyond post-access to one channel.
 
+It **also watches the three third-party game upstreams** the service worker fetches
+every built-in game from (`games-check.mjs`): Seraph (via jsDelivr) and gn-math's
+`html` + `covers` (via raw.githubusercontent). We host none of it, so if one is
+deleted / renamed / DMCA'd / breaks, the Games tab dies on **every** mirror at once —
+while the mirrors themselves stay green. This probes a real, in-catalog asset from
+each source (targets derived from `public/games.json`, so they track the live
+catalog) and alerts like any other outage. These alerts never `@`-mention the status
+role — an upstream-CDN wobble is an ops concern, not a member-facing outage. On by
+default; set `MONITOR_GAMES=0` to turn it off. For a quick one-shot manual check:
+
+```bash
+node monitor/games-check.mjs      # 🟢/🟠/🔴 per source, non-zero exit if any is not UP
+```
+
 ## Deploy on a GCE e2-micro (free tier)
 
 Create the VM (free-tier: `e2-micro`, `pd-standard` ≤30GB, in `us-west1`/`us-central1`/`us-east1`):
@@ -35,6 +49,7 @@ LINKS_URL=https://novaro1.github.io/halcyon/links.json
 MONITOR_INTERVAL_MIN=5
 MONITOR_CONFIRM=2
 STATUS_ALERT_ROLE_ID=1551783975226441779
+MONITOR_GAMES=1
 EOF
 chmod 600 ~/halcyon/monitor/monitor.env
 

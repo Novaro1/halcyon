@@ -17,6 +17,7 @@
 //   MONITOR_CONFIRM        polls a new state must hold before alerting (default 2)
 //   STATUS_ALERT_ROLE_ID   optional role to @mention on an outage (never on recovery)
 import { probe, StatusMonitor, formatAlert, UP } from "../bot/health.js";
+import { probeGameSources } from "./games-check.mjs";
 
 const WEBHOOK = process.env.HALCYON_ALERT_WEBHOOK || "";
 const BACKEND = (process.env.HALCYON_BACKEND || "").replace(/\/+$/, "");
@@ -33,6 +34,11 @@ const LINKS_SOURCE =
 const INTERVAL_MS = Math.max(1, Number(process.env.MONITOR_INTERVAL_MIN || 5)) * 60_000;
 const CONFIRM = Math.max(1, Number(process.env.MONITOR_CONFIRM || 2));
 const ROLE_ID = process.env.STATUS_ALERT_ROLE_ID || "";
+// Also watch the 3 third-party game upstreams (Seraph jsDelivr + gn-math
+// html/covers) the service worker fetches every game from. On by default; set
+// MONITOR_GAMES=0 to skip. These alerts never @mention the status role — an
+// upstream-CDN blip is an ops concern, not a member-facing outage.
+const GAMES_ON = !/^(0|false|no|off)$/i.test(process.env.MONITOR_GAMES || "");
 
 if (!WEBHOOK) {
   console.error("Missing HALCYON_ALERT_WEBHOOK — set it to the #status-alerts Discord webhook URL.");
@@ -81,24 +87,36 @@ async function cycle() {
     console.error("[monitor] nothing to check (no backend + no mirrors)");
     return;
   }
-  const results = await Promise.all(targets.map((u) => probe(u)));
-  const transitions = monitor.update(results);
+  // Mirror/backend probes + (optionally) the shared game upstreams, in parallel.
+  const [results, gameResults] = await Promise.all([
+    Promise.all(targets.map((u) => probe(u))),
+    GAMES_ON ? probeGameSources() : Promise.resolve([]),
+  ]);
+  const transitions = monitor.update([...results, ...gameResults]);
   for (const t of transitions) {
     // NB: never put the backend's hostname in the alert — #status-alerts is member-
     // visible and api.studybuddy.website is the unadvertised tunnel chokepoint.
-    const label = t.key === BACKEND_URL ? "backend" : hostLabel(t.key);
-    const line = formatAlert(t, { label, roleId: ROLE_ID });
+    // Game-source results carry their own friendly `label`; those never ping the
+    // role (upstream-CDN wobble isn't a member-facing outage).
+    const isGame = Boolean(t.result?.label);
+    const label = isGame ? t.result.label : t.key === BACKEND_URL ? "backend" : hostLabel(t.key);
+    const line = formatAlert(t, { label, roleId: isGame ? "" : ROLE_ID });
     console.log("[monitor] ALERT:", line);
     await postAlert(line);
   }
   const up = results.filter((r) => r.state === UP).length;
-  console.log(`${new Date().toISOString()} checked ${results.length}, ${up} up`);
+  const gUp = gameResults.filter((r) => r.state === UP).length;
+  console.log(
+    `${new Date().toISOString()} checked ${results.length}, ${up} up` +
+      (GAMES_ON ? ` · game-sources ${gUp}/${gameResults.length} up` : "")
+  );
 }
 
 console.log(
   `Halcyon monitor up — every ${INTERVAL_MS / 60000}m, confirm=${CONFIRM}` +
     `, source=${GATE_URL && BOT_LINKS_SECRET ? "gate KV" : "links.json"}` +
     (BACKEND ? `, backend ${BACKEND}` : "") +
+    (GAMES_ON ? ", game-sources on" : "") +
     (ROLE_ID ? ", role-ping on" : "")
 );
 cycle();
