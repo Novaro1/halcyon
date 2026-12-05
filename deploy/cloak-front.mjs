@@ -48,7 +48,7 @@ const demsg = (s) => { for (const [k, r] of MSGKEYS) s = s.split(k).join(r); ret
 // ---- Pass 4 maps: asset filenames + proxy-UI class/id tokens ----
 // Longest-first everywhere so a shorter name that is a substring of a longer one
 // (sw.js inside controller.sw.js; omni inside omni-go) is handled in a safe order.
-const FILES = ['controller.inject.js', 'controller.api.js', 'controller.sw.js', 'libcurl.js', 'proxy.js', 'gate.js', 'app.js', 'sw.js']
+const FILES = ['controller.inject.js', 'controller.api.js', 'controller.sw.js', 'libcurl.js', 'proxy.js', 'gate.js', 'app.js', 'sw.js', 'account.js']
   .sort((a, b) => b.length - a.length).map((b) => [b, ident(8) + '.js']);
 const SWNEWBASE = FILES.find(([o]) => o === 'sw.js')[1].slice(0, -3);
 const IN_SCRAM = new Set(['controller.inject.js', 'controller.api.js', 'controller.sw.js', 'libcurl.js']);
