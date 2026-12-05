@@ -12,6 +12,12 @@ RUN npm install --omit=dev --no-audit --no-fund
 # App source (node_modules, .git, etc. excluded via .dockerignore).
 COPY . .
 
+# Build the CLOAKED front the server serves (de-signature + Pass 2b message-key
+# scrub + brand kept + tunnel moved off /wisp/). Needs perl (slim image lacks it).
+RUN apt-get update && apt-get install -y --no-install-recommends perl \
+    && rm -rf /var/lib/apt/lists/* \
+    && bash deploy/build-vps-front.sh halcyon
+
 # Bind publicly inside the container; Fly's proxy terminates TLS in front of it.
 # HALCYON_PASSWORD is injected as a Fly secret at runtime (NOT baked in here) so
 # the exposed instance isn't an open proxy.
