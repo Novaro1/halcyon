@@ -4,6 +4,11 @@ npm-debug.log*
 .gitignore
 .env
 .env.*
+# Service-account key for the accounts backend — delivered at runtime via a
+# volume mount, NEVER baked into the image (COPY . . would otherwise leak it).
+*firestore-sa.json
+*-sa.json
+deploy/firestore-sa.json
 .DS_Store
 archive
 *.md
