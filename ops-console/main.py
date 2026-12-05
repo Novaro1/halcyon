@@ -182,6 +182,12 @@ def home():
         staged.append(s)
     staged.sort(key=lambda s: s["host"])
     gate_hosts = {m.get("host") for m in pool}
+    # A held mirror "graduates" the moment it's live in the gate — whether it was
+    # pushed from here or dropped straight into the KV (e.g. the giveaway drop
+    # script). Hide live hosts from the held list so Staged only ever shows what's
+    # genuinely still held back; otherwise dropped links linger here forever,
+    # since neither /staged/push nor a raw gate drop removes the Firestore doc.
+    staged = [s for s in staged if s["host"] not in gate_hosts]
     return render_template_string(DASH_HTML, pool=pool, staged=staged, gate_hosts=gate_hosts)
 
 # ---------- templates ----------
@@ -251,7 +257,7 @@ DASH_HTML = """<!doctype html><title>Halcyon Ops</title><meta name=viewport cont
  <button class=btn type=submit>+ Add to gate (LIVE)</button></form></div>
 
 <h2>Staged — held, not public <span class=pill>{{staged|length}}</span></h2>
-<p class=muted style=font-size:.85rem>Deployed + verified but kept out of the gate. Push one live when you're ready (e.g. hand the giveaway winner first).</p>
+<p class=muted style=font-size:.85rem>Deployed + verified but deliberately kept out of the gate. Push one live when you're ready — it drops out of this list automatically once it's in the gate.</p>
 <table><thead><tr><th>Health</th><th>Mirror</th><th style=text-align:right>Actions</th></tr></thead><tbody>
 {% for m in staged %}<tr>""" + ROW + """
 <td style=text-align:right;white-space:nowrap>
