@@ -240,7 +240,14 @@ const publicDir = join(__dirname, "public");
 // Cloaked front (deploy/build-vps-front.sh output). When present, the VPS serves
 // this de-signatured, Pass-2b-scrubbed, brand-kept front; otherwise it falls back
 // to the raw public/ shell. The live blocklists/txt still read from publicDir.
-const frontDir = existsSync(join(__dirname, "front-dist", "index.html"))
+// HALCYON_FRONT_DIR overrides which directory is served (relative to the app root
+// or an absolute path) — handy for local dev: HALCYON_FRONT_DIR=public serves the
+// raw front even when a stale front-dist/ build is lying around.
+const frontDir = process.env.HALCYON_FRONT_DIR
+  ? (process.env.HALCYON_FRONT_DIR.startsWith("/")
+      ? process.env.HALCYON_FRONT_DIR
+      : join(__dirname, process.env.HALCYON_FRONT_DIR))
+  : existsSync(join(__dirname, "front-dist", "index.html"))
   ? join(__dirname, "front-dist")
   : publicDir;
 // Wisp tunnel path segment. The cloaked build moves the tunnel off "/wisp/" (which
