@@ -17,6 +17,7 @@ mkdir -p "$OUT/scram"
 
 # 1) same-origin shell (public/ is already location.host / relative — no backend sub)
 cp "$ROOT"/public/index.html "$ROOT"/public/app.js "$ROOT"/public/proxy.js \
+   "$ROOT"/public/account.js \
    "$ROOT"/public/style.css "$ROOT"/public/sw.js "$ROOT"/public/icon.svg "$OUT/"
 cp -r "$ROOT"/public/assets "$OUT/assets"
 
