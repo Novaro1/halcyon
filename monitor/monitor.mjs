@@ -46,6 +46,12 @@ if (!WEBHOOK) {
 }
 
 const monitor = new StatusMonitor({ confirmThreshold: CONFIRM });
+// Game upstreams are third-party CDNs (jsDelivr, raw.githubusercontent) that
+// throw the odd transient 403/5xx. The probe already retries in-call; on top of
+// that, require a *longer* sustained failure before paging, so a short CDN wobble
+// never alerts. Default 4 polls (~20m at a 5m interval).
+const GAMES_CONFIRM = Math.max(1, Number(process.env.MONITOR_GAMES_CONFIRM || 4));
+const gamesMonitor = new StatusMonitor({ confirmThreshold: GAMES_CONFIRM });
 const BACKEND_URL = BACKEND ? BACKEND + "/" : "";
 const hostLabel = (u) => {
   try {
@@ -92,7 +98,7 @@ async function cycle() {
     Promise.all(targets.map((u) => probe(u))),
     GAMES_ON ? probeGameSources() : Promise.resolve([]),
   ]);
-  const transitions = monitor.update([...results, ...gameResults]);
+  const transitions = [...monitor.update(results), ...gamesMonitor.update(gameResults)];
   for (const t of transitions) {
     // NB: never put the backend's hostname in the alert — #status-alerts is member-
     // visible and api.studybuddy.website is the unadvertised tunnel chokepoint.
@@ -116,7 +122,7 @@ console.log(
   `Halcyon monitor up — every ${INTERVAL_MS / 60000}m, confirm=${CONFIRM}` +
     `, source=${GATE_URL && BOT_LINKS_SECRET ? "gate KV" : "links.json"}` +
     (BACKEND ? `, backend ${BACKEND}` : "") +
-    (GAMES_ON ? ", game-sources on" : "") +
+    (GAMES_ON ? `, game-sources on (confirm=${GAMES_CONFIRM})` : "") +
     (ROLE_ID ? ", role-ping on" : "")
 );
 cycle();

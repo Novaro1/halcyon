@@ -22,6 +22,10 @@ export const DOWN = "down";
 // MUST stay in sync with public/sw.js. Duplicated (not imported) because sw.js is
 // a browser service-worker module, not something Node can import.
 const SERAPH_SRC = "https://cdn.jsdelivr.net/gh/pug0806/seraph@main";
+// Seraph's GitHub origin behind jsDelivr — used only to disambiguate a jsDelivr
+// failure: if the CDN 403s/5xxs but the origin serves the file fine, the repo is
+// alive and it's a CDN wobble, not a lost game source.
+const SERAPH_ORIGIN = "https://raw.githubusercontent.com/pug0806/seraph/main";
 const GNMATH_HTML = "https://raw.githubusercontent.com/gn-math/html/main";
 const GNMATH_COVER = "https://raw.githubusercontent.com/gn-math/covers/main";
 
@@ -29,6 +33,7 @@ const GNMATH_COVER = "https://raw.githubusercontent.com/gn-math/covers/main";
 // a long-lived Seraph HTML5 game; id 0 is the first gn-math entry + cover.
 const FALLBACK = {
   seraph: `${SERAPH_SRC}/games/2048/index.html`,
+  seraphOrigin: `${SERAPH_ORIGIN}/games/2048/index.html`,
   gnmathHtml: `${GNMATH_HTML}/0-fix2.html`,
   gnmathCover: `${GNMATH_COVER}/0.png`,
 };
@@ -44,6 +49,7 @@ export function gameTargets() {
     const cov = cat.find((x) => x.s === "gnmath" && x.cover != null) || gnm;
     return {
       seraph: ser ? `${SERAPH_SRC}/games/${ser.slug}/index.html` : FALLBACK.seraph,
+      seraphOrigin: ser ? `${SERAPH_ORIGIN}/games/${ser.slug}/index.html` : FALLBACK.seraphOrigin,
       gnmathHtml: gnm ? `${GNMATH_HTML}/${gnm.file}` : FALLBACK.gnmathHtml,
       gnmathCover: cov && cov.cover != null ? `${GNMATH_COVER}/${cov.cover}.png` : FALLBACK.gnmathCover,
     };
@@ -63,52 +69,70 @@ function bodyLooksValid(buf, kind) {
   return buf.length > 100 && buf.includes(0x3c /* '<' */);
 }
 
-async function probeAsset({ url, label, kind }, { timeoutMs = 10000, fetchImpl = fetch } = {}) {
-  const started = Date.now();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// One fetch of one URL → { state, reason, status }. Never throws.
+async function attemptFetch(url, kind, timeoutMs) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url, {
+    const res = await fetch(url, {
       redirect: "follow",
       signal: ctrl.signal,
       headers: { "User-Agent": "HalcyonGamesCheck/1.0 (+health-check)" },
     });
-    const ms = Date.now() - started;
-    let state, reason;
     if (res.status === 200) {
       const buf = Buffer.from(await res.arrayBuffer());
-      if (bodyLooksValid(buf, kind)) {
-        state = UP;
-        reason = "ok";
-      } else {
-        state = DEGRADED;
-        reason = kind === "png" ? "200 but not a PNG (changed?)" : "200 but empty/non-HTML (changed?)";
-      }
-    } else if (res.status >= 500) {
-      state = DEGRADED;
-      reason = `upstream ${res.status}`;
-    } else {
-      // 404 / 403 / 451 etc — the asset or the whole repo is gone, moved, or taken
-      // down. Flag it loudly; one probe can't tell "file moved" from "repo deleted",
-      // but either way the Games tab is at risk.
-      state = DEGRADED;
-      reason = `HTTP ${res.status} — upstream moved or removed`;
+      if (bodyLooksValid(buf, kind)) return { state: UP, reason: "ok", status: 200 };
+      return {
+        state: DEGRADED,
+        reason: kind === "png" ? "200 but not a PNG (changed?)" : "200 but empty/non-HTML (changed?)",
+        status: 200,
+      };
     }
-    return { url, label, state, reason, status: res.status, ms };
+    if (res.status >= 500) return { state: DEGRADED, reason: `upstream ${res.status}`, status: res.status };
+    // 404 / 403 / 451 etc — asset or repo gone, moved, taken down, or (for a CDN) a
+    // transient edge refusal. The retry + origin cross-check below sort out which.
+    return { state: DEGRADED, reason: `HTTP ${res.status}`, status: res.status };
   } catch (e) {
-    const reason =
-      e.name === "AbortError" ? `no response in ${timeoutMs / 1000}s (timeout)` : e.message || "unreachable";
-    return { url, label, state: DOWN, reason, status: null, ms: Date.now() - started };
+    const reason = e.name === "AbortError" ? `no response in ${timeoutMs / 1000}s (timeout)` : e.message || "unreachable";
+    return { state: DOWN, reason, status: null };
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Probe one source with retries so a single transient blip (very common on a CDN
+// edge — e.g. jsDelivr 403s that clear seconds later) never counts as a failure.
+// Only if EVERY attempt fails do we emit a bad verdict. For a jsDelivr source we
+// then cross-check the GitHub origin so the alert can say whether the repo is
+// actually gone (origin also down) or it's just a CDN wobble (origin fine).
+async function probeAsset({ url, origin, label, kind }, { timeoutMs = 10000, retries = 2, retryDelayMs = 2000 } = {}) {
+  const started = Date.now();
+  let last;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (attempt) await sleep(retryDelayMs);
+    last = await attemptFetch(url, kind, timeoutMs);
+    if (last.state === UP) return { url, label, state: UP, reason: "ok", status: 200, ms: Date.now() - started };
+  }
+  let reason = last.reason;
+  if (origin) {
+    const o = await attemptFetch(origin, kind, timeoutMs);
+    reason =
+      o.state === UP
+        ? `${last.reason} — but repo OK on GitHub origin, so likely a CDN wobble, not a lost source`
+        : `${last.reason} — origin ALSO failing (${o.reason}); repo may be gone`;
+  } else {
+    reason = `${last.reason} — upstream moved or removed`;
+  }
+  return { url, label, state: last.state, reason, status: last.status, ms: Date.now() - started };
 }
 
 // Probe all three game upstreams. Never throws — each failure is a verdict.
 export async function probeGameSources(opts = {}) {
   const t = gameTargets();
   const specs = [
-    { url: t.seraph, label: "games: Seraph (jsDelivr)", kind: "html" },
+    { url: t.seraph, origin: t.seraphOrigin, label: "games: Seraph (jsDelivr)", kind: "html" },
     { url: t.gnmathHtml, label: "games: gn-math html", kind: "html" },
     { url: t.gnmathCover, label: "games: gn-math covers", kind: "png" },
   ];

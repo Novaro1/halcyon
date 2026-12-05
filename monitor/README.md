@@ -18,7 +18,17 @@ while the mirrors themselves stay green. This probes a real, in-catalog asset fr
 each source (targets derived from `public/games.json`, so they track the live
 catalog) and alerts like any other outage. These alerts never `@`-mention the status
 role — an upstream-CDN wobble is an ops concern, not a member-facing outage. On by
-default; set `MONITOR_GAMES=0` to turn it off. For a quick one-shot manual check:
+default; set `MONITOR_GAMES=0` to turn it off.
+
+**Noise control (CDNs flap).** jsDelivr/raw.githubusercontent throw the odd transient
+403/5xx that clears in seconds. Three layers keep that from paging you: the probe
+**retries in-call** (2 retries, 2s apart) so a single blip never counts; a failure
+must then stay confirmed for **`MONITOR_GAMES_CONFIRM`** polls (default 4, ~20m) — a
+higher bar than mirrors — before it alerts; and on a jsDelivr failure the probe
+**cross-checks the GitHub origin**, so any alert that does fire says whether the repo
+is actually gone (origin also down) or it's just a CDN wobble (origin fine).
+
+For a quick one-shot manual check:
 
 ```bash
 node monitor/games-check.mjs      # 🟢/🟠/🔴 per source, non-zero exit if any is not UP
@@ -50,6 +60,7 @@ MONITOR_INTERVAL_MIN=5
 MONITOR_CONFIRM=2
 STATUS_ALERT_ROLE_ID=1551783975226441779
 MONITOR_GAMES=1
+MONITOR_GAMES_CONFIRM=4
 EOF
 chmod 600 ~/halcyon/monitor/monitor.env
 
