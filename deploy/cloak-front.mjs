@@ -164,7 +164,7 @@ var HG={a:'\\u0430',c:'\\u0441',e:'\\u0435',i:'\\u0456',o:'\\u043e',p:'\\u0440',
 var SKIP={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEXTAREA:1,INPUT:1,IFRAME:1,CODE:1,PRE:1};
 var ATTRS=['placeholder','aria-label','alt','title'];
 function mk(s){return s.indexOf('\\u2063')>=0||s.indexOf('\\u2062')>=0||s.indexOf('\\u2064')>=0||s.indexOf('\\u200c')>=0;}
-function mask(s){if(!s||mk(s))return s;var o='';for(var i=0;i<s.length;i++){var c=s[i];o+=(HG[c]||c);if(/\\S/.test(c))o+=INV[(i*7)%4];}return o;}
+function mask(s){if(!s||mk(s))return s;var o='';for(var i=0;i<s.length;i++){var c=s[i];o+=(HG[c]||c);if(/[A-Za-z0-9]/.test(c))o+=INV[(i*7)%4];}return o;}
 function mt(n){var p=n.parentNode;if(!p||SKIP[p.nodeName])return;var t=n.nodeValue;if(!t||!/\\S/.test(t)||mk(t))return;n.nodeValue=mask(t);}
 function ma(el){if(!el.getAttribute)return;for(var i=0;i<ATTRS.length;i++){var a=ATTRS[i],v=el.getAttribute(a);if(v&&!mk(v))try{el.setAttribute(a,mask(v));}catch(e){}}}
 function walk(r){if(r.nodeType===1)ma(r);var it=document.createNodeIterator(r,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT);var n;while(n=it.nextNode()){if(n.nodeType===3)mt(n);else ma(n);}}
