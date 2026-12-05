@@ -21,6 +21,10 @@ ops-console/app.yaml
 # live wisp tunnel path (per-build secret; the random path a filter must not learn)
 *.wisppath
 .wisppath
+# Firestore service-account key for the accounts backend (NEVER commit)
+*firestore-sa.json
+*-sa.json
+deploy/firestore-sa.json
 
 # Caches & build output
 .npm

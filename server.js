@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { createHash, createHmac, timingSafeEqual, randomBytes, randomInt } from "node:crypto";
 import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
+import { createAccounts } from "./lib/accounts.js";
 
 const require = createRequire(import.meta.url);
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -166,6 +167,11 @@ const POW_TTL_MS = num("HALCYON_POW_TTL_S", 120) * 1000; // time allowed to solv
 const SESSION_SECRET =
   process.env.HALCYON_SESSION_SECRET || PASSWORD || randomBytes(32).toString("hex");
 const SESSION_TTL_MS = num("HALCYON_SESSION_TTL_H", 168) * 3_600_000; // default 7d
+
+// Accounts & profiles (Firestore-backed, backend-mediated). Disabled unless a
+// service account is configured (HALCYON_FS_PROJECT + HALCYON_FS_SA_FILE/_JSON);
+// when off, /h/acct/* answers 503 and the rest of the proxy is unaffected.
+const accounts = createAccounts({ sessionSecret: SESSION_SECRET, loginLimiter });
 // The gate is "on" if EITHER the legacy passphrase or the PoW gate is enabled.
 const GATE_ON = Boolean(AUTH_TOKEN) || POW_ON;
 
@@ -234,7 +240,14 @@ const publicDir = join(__dirname, "public");
 // Cloaked front (deploy/build-vps-front.sh output). When present, the VPS serves
 // this de-signatured, Pass-2b-scrubbed, brand-kept front; otherwise it falls back
 // to the raw public/ shell. The live blocklists/txt still read from publicDir.
-const frontDir = existsSync(join(__dirname, "front-dist", "index.html"))
+// HALCYON_FRONT_DIR overrides which directory is served (relative to the app root
+// or an absolute path) — handy for local dev: HALCYON_FRONT_DIR=public serves the
+// raw front even when a stale front-dist/ build is lying around.
+const frontDir = process.env.HALCYON_FRONT_DIR
+  ? (process.env.HALCYON_FRONT_DIR.startsWith("/")
+      ? process.env.HALCYON_FRONT_DIR
+      : join(__dirname, process.env.HALCYON_FRONT_DIR))
+  : existsSync(join(__dirname, "front-dist", "index.html"))
   ? join(__dirname, "front-dist")
   : publicDir;
 // Wisp tunnel path segment. The cloaked build moves the tunnel off "/wisp/" (which
@@ -818,6 +831,14 @@ const server = http.createServer(async (req, res) => {
     if (!httpLimiter(ip)) {
       res.writeHead(429, { "Content-Type": "text/plain", "Retry-After": "60" });
       return res.end("Too many requests — slow down.");
+    }
+
+    // ---- Accounts & profiles. Reachable without the proxy gate (logging in
+    // syncs your data; it doesn't authorize the tunnel). Does its own
+    // rate-limiting + CORS so cross-origin mirror fronts can use it. ----
+    if (accounts.match(path)) {
+      const secure = req.headers["x-forwarded-proto"] === "https";
+      return accounts.handle(req, res, { ip, secure });
     }
 
     // ---- PoW gate endpoints (public + CORS so cross-origin front links can use
