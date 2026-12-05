@@ -30,9 +30,12 @@
 
   // Settings that sync with an account (a curated whitelist — NOT the big game
   // backups). Stored in localStorage under "halcyon:"+key by app.js.
+  // NOTE: "history" is deliberately NOT synced — browsing history stays on this
+  // device only (the History view promises exactly that). We sync preferences +
+  // user-curated bookmarks, never a record of where you went.
   const SYNC_KEYS = [
     "engine", "theme", "adblock", "aiblock", "discordblock", "popupblock",
-    "cleanurls", "bookmarks", "history", "cloakTitle", "cloakIcon",
+    "cleanurls", "bookmarks", "cloakTitle", "cloakIcon",
     "panicUrl", "aboutblank", "wisp",
   ];
   const PRESET_COLORS = ["#1fd1a3", "#34f0be", "#ffd27a", "#ff8a4c", "#ff6b9d", "#8a7dff", "#4cc3ff"];
