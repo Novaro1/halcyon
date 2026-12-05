@@ -165,10 +165,10 @@ var SKIP={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEXTAREA:1,INPUT:1,IFRAME:1,CODE:1,PRE:1};
 var ATTRS=['placeholder','aria-label','alt','title'];
 function mk(s){return s.indexOf('\\u2063')>=0||s.indexOf('\\u2062')>=0||s.indexOf('\\u2064')>=0||s.indexOf('\\u200c')>=0;}
 function mask(s){if(!s||mk(s))return s;var o='';for(var i=0;i<s.length;i++){var c=s[i];o+=(HG[c]||c);if(/[A-Za-z0-9]/.test(c))o+=INV[(i*7)%4];}return o;}
-function mt(n){var p=n.parentNode;if(!p||SKIP[p.nodeName])return;var t=n.nodeValue;if(!t||!/\\S/.test(t)||mk(t))return;n.nodeValue=mask(t);}
-function ma(el){if(!el.getAttribute)return;for(var i=0;i<ATTRS.length;i++){var a=ATTRS[i],v=el.getAttribute(a);if(v&&!mk(v))try{el.setAttribute(a,mask(v));}catch(e){}}}
+function mt(n){var p=n.parentNode;if(!p||SKIP[p.nodeName])return;var t=n.nodeValue;if(!t||!/\\S/.test(t)||mk(t))return;var v=mask(t);if(v!==t)n.nodeValue=v;}
+function ma(el){if(!el.getAttribute)return;for(var i=0;i<ATTRS.length;i++){var a=ATTRS[i],v=el.getAttribute(a);if(v&&!mk(v)){var w=mask(v);if(w!==v)try{el.setAttribute(a,w);}catch(e){}}}}
 function walk(r){if(r.nodeType===1)ma(r);var it=document.createNodeIterator(r,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT);var n;while(n=it.nextNode()){if(n.nodeType===3)mt(n);else ma(n);}}
-function ft(){try{if(document.title&&!mk(document.title))document.title=mask(document.title);}catch(e){}}
+function ft(){try{var d=document.title;if(d&&!mk(d)){var w=mask(d);if(w!==d)document.title=w;}}catch(e){}}
 var ob=new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='characterData')mt(m.target);else if(m.type==='attributes'&&m.target.nodeType===1)ma(m.target);else{for(var j=0;j<m.addedNodes.length;j++){var a=m.addedNodes[j];if(a.nodeType===3)mt(a);else if(a.nodeType===1)walk(a);}}}});
 function st(){try{walk(document.documentElement);ft();ob.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS});}catch(e){}}
 st();if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',st);setInterval(ft,500);
