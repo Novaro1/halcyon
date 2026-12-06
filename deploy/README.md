@@ -8,6 +8,11 @@ This stack runs Halcyon behind **Caddy with on-demand TLS**, so adding a domain
 is just a DNS record + one line in `domains.txt` — Caddy issues the certificate
 automatically (and only for domains you've allowlisted, so it can't be abused).
 
+> **Running the full mirror fleet?** Building cloaked front-links on other hosts
+> (GCS, Firebase, Cloudflare, Cloud Run), the relay / anti-Linewize setup, and
+> link distribution through the gate are documented in the ops runbook:
+> [`OPS.md`](OPS.md).
+
 ## 1. A server with a public IP
 
 Any cheap VPS works (1 shared vCPU / 512MB–1GB is plenty; pick a provider with
