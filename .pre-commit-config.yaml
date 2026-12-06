@@ -1,0 +1,19 @@
+# Local secret scanning — catches a secret in your staged changes BEFORE it is
+# committed (so it never reaches the public repo in the first place). This is the
+# first line of defense; the GitHub Action (.github/workflows/gitguardian.yml) is
+# the backstop on push/PR.
+#
+# One-time setup:
+#   pip install pre-commit        # or: pipx install pre-commit
+#   pre-commit install            # installs the git hook in this clone
+#   ggshield auth login           # OR: export GITGUARDIAN_API_KEY=<token>
+#
+# Then every `git commit` scans the staged diff. Bump the pinned rev with
+# `pre-commit autoupdate`.
+repos:
+  - repo: https://github.com/gitguardian/ggshield
+    rev: v1.57.0
+    hooks:
+      - id: ggshield
+        language_version: python3
+        stages: [pre-commit]

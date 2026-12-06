@@ -278,6 +278,12 @@ agree to abide by the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Setup:** `npm install`, then `npm start` — there's **no build step**, so a
   change to anything in `public/` is live on the next reload (hard-reload, or use
   Settings → *Wipe session data*, to pick up a changed `public/sw.js`).
+- **Secret scanning:** this is a public repo with live secrets kept out of git by
+  `.gitignore` (the bot token, the gate key, Firestore SA keys, tunnel paths).
+  [GitGuardian](https://www.gitguardian.com/) backs that up: a pre-commit hook
+  blocks a secret locally and a GitHub Action re-scans every push/PR. To enable
+  the local hook: `pip install pre-commit && pre-commit install`, then
+  `ggshield auth login`. The Action needs a `GITGUARDIAN_API_KEY` repo secret.
 - **Pull requests:** keep them focused, match the surrounding style (plain ES
   modules, no framework, the existing comment density), and run `node --check` on
   any file you touch. If you add a runtime feature, say how you verified it —
