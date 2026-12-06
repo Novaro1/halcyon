@@ -21,6 +21,46 @@
       "name": "Firebase mirror",
       "url": "https://studybuddy-726c0.web.app",
       "host": "studybuddy-726c0.web.app"
+    },
+    {
+      "name": "Google Storage mirror 2",
+      "url": "https://classroom-cdn-z1u974.storage.googleapis.com/index.html",
+      "host": "classroom-cdn-z1u974.storage.googleapis.com"
+    },
+    {
+      "name": "Google Storage mirror 2 (alt)",
+      "url": "https://classroom-cdn-z1u974.commondatastorage.googleapis.com/index.html",
+      "host": "classroom-cdn-z1u974.commondatastorage.googleapis.com"
+    },
+    {
+      "name": "Google Storage mirror 3",
+      "url": "https://edu-assets-zijf3u.storage.googleapis.com/index.html",
+      "host": "edu-assets-zijf3u.storage.googleapis.com"
+    },
+    {
+      "name": "Google Storage mirror 3 (alt)",
+      "url": "https://edu-assets-zijf3u.commondatastorage.googleapis.com/index.html",
+      "host": "edu-assets-zijf3u.commondatastorage.googleapis.com"
+    },
+    {
+      "name": "Google Storage mirror 4",
+      "url": "https://study-static-y3hua5.storage.googleapis.com/index.html",
+      "host": "study-static-y3hua5.storage.googleapis.com"
+    },
+    {
+      "name": "Google Storage mirror 4 (alt)",
+      "url": "https://study-static-y3hua5.commondatastorage.googleapis.com/index.html",
+      "host": "study-static-y3hua5.commondatastorage.googleapis.com"
+    },
+    {
+      "name": "Google Storage mirror 5",
+      "url": "https://storage.googleapis.com/lesson-portal-en89w3/index.html",
+      "host": "storage.googleapis.com"
+    },
+    {
+      "name": "Google Storage mirror 5 (alt)",
+      "url": "https://commondatastorage.googleapis.com/lesson-portal-en89w3/index.html",
+      "host": "commondatastorage.googleapis.com"
     }
   ]
 }

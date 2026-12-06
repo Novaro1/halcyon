@@ -949,25 +949,43 @@ client.on("interactionCreate", async (i) => {
 
     if (i.commandName === "links") {
       const mirrors = await fetchMirrors();
-      const list = mirrors.length
-        ? mirrors
-            .map((m) => {
-              const beats =
-                Array.isArray(m.filters) && m.filters.length
-                  ? `\n   ↳ beats: **${m.filters.join(", ")}**`
-                  : "";
-              return `• ${m.url}${beats}`;
-            })
-            .join("\n")
-        : "_No links available right now — check back soon._";
-      const embed = new EmbedBuilder()
-        .setColor(BRAND)
-        .setTitle("🌿 Halcyon — working links")
-        .setDescription(list)
-        .setFooter({
-          text: "Pick the one that beats your school's filter — this list is always current.",
-        });
-      await i.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+      const lines = mirrors.map((m) => {
+        const beats =
+          Array.isArray(m.filters) && m.filters.length
+            ? `\n   ↳ beats: **${m.filters.join(", ")}**`
+            : "";
+        return `• ${m.url}${beats}`;
+      });
+      // Discord caps an embed description at 4096 chars (and 6000 total per
+      // message), so pack the lines into multiple embeds that each stay well
+      // under the limit instead of letting a long list throw.
+      const MAX = 3800;
+      const chunks = [];
+      let cur = "";
+      for (const line of lines) {
+        if (cur && cur.length + 1 + line.length > MAX) {
+          chunks.push(cur);
+          cur = "";
+        }
+        cur = cur ? `${cur}\n${line}` : line;
+      }
+      if (cur) chunks.push(cur);
+      if (!chunks.length) chunks.push("_No links available right now — check back soon._");
+      const embeds = chunks.map((desc, idx) =>
+        new EmbedBuilder()
+          .setColor(BRAND)
+          .setTitle(chunks.length > 1 ? `🌿 Halcyon — working links (${idx + 1}/${chunks.length})` : "🌿 Halcyon — working links")
+          .setDescription(desc)
+          .setFooter({
+            text: "Pick the one that beats your school's filter — this list is always current.",
+          })
+      );
+      // At most 10 embeds per message and 6000 chars total, so send the first
+      // embed in the reply and any overflow as ephemeral follow-ups.
+      await i.reply({ embeds: [embeds[0]], flags: MessageFlags.Ephemeral });
+      for (const embed of embeds.slice(1)) {
+        await i.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
+      }
     } else if (i.commandName === "status") {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       const mirrors = await fetchMirrors();
