@@ -937,10 +937,67 @@ client.once("ready", async () => {
   }
 });
 
+// --- /links pagination -------------------------------------------------------
+// A small embed showing a few links per page + Prev/Next buttons. The page index
+// is encoded in the button customId (links_page_<n>) so it's stateless — a press
+// just refetches the live list and re-renders, with no collector to time out or
+// break across a bot restart.
+const LINKS_PER_PAGE = 5;
+
+function buildLinksPage(mirrors, page) {
+  const total = mirrors.length;
+  const pages = Math.max(1, Math.ceil(total / LINKS_PER_PAGE));
+  const p = Math.min(Math.max(page, 0), pages - 1);
+  const slice = mirrors.slice(p * LINKS_PER_PAGE, p * LINKS_PER_PAGE + LINKS_PER_PAGE);
+  const desc = total
+    ? slice
+        .map((m) => {
+          const beats =
+            Array.isArray(m.filters) && m.filters.length
+              ? `\n   ↳ beats: **${m.filters.join(", ")}**`
+              : "";
+          return `• ${m.url}${beats}`;
+        })
+        .join("\n")
+    : "_No links available right now — check back soon._";
+  const embed = new EmbedBuilder()
+    .setColor(BRAND)
+    .setTitle("🌿 Halcyon — working links")
+    .setDescription(desc)
+    .setFooter({
+      text: `Page ${p + 1}/${pages} · ${total} link${total === 1 ? "" : "s"} · pick the one that beats your filter`,
+    });
+  const components = [];
+  if (pages > 1) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`links_page_${p - 1}`)
+          .setEmoji("◀")
+          .setLabel("Prev")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(p === 0),
+        new ButtonBuilder()
+          .setCustomId(`links_page_${p + 1}`)
+          .setEmoji("▶")
+          .setLabel("Next")
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(p === pages - 1)
+      )
+    );
+  }
+  return { embeds: [embed], components };
+}
+
 client.on("interactionCreate", async (i) => {
   try {
     if (i.isButton() && i.customId === "halcyon_check") {
       return i.showModal(buildCheckModal());
+    }
+    if (i.isButton() && i.customId.startsWith("links_page_")) {
+      const page = parseInt(i.customId.slice("links_page_".length), 10) || 0;
+      const mirrors = await fetchMirrors();
+      return i.update(buildLinksPage(mirrors, page));
     }
     if (i.isModalSubmit() && i.customId === "halcyon_check_modal") {
       return handleCheckSubmit(i);
@@ -949,43 +1006,7 @@ client.on("interactionCreate", async (i) => {
 
     if (i.commandName === "links") {
       const mirrors = await fetchMirrors();
-      const lines = mirrors.map((m) => {
-        const beats =
-          Array.isArray(m.filters) && m.filters.length
-            ? `\n   ↳ beats: **${m.filters.join(", ")}**`
-            : "";
-        return `• ${m.url}${beats}`;
-      });
-      // Discord caps an embed description at 4096 chars (and 6000 total per
-      // message), so pack the lines into multiple embeds that each stay well
-      // under the limit instead of letting a long list throw.
-      const MAX = 3800;
-      const chunks = [];
-      let cur = "";
-      for (const line of lines) {
-        if (cur && cur.length + 1 + line.length > MAX) {
-          chunks.push(cur);
-          cur = "";
-        }
-        cur = cur ? `${cur}\n${line}` : line;
-      }
-      if (cur) chunks.push(cur);
-      if (!chunks.length) chunks.push("_No links available right now — check back soon._");
-      const embeds = chunks.map((desc, idx) =>
-        new EmbedBuilder()
-          .setColor(BRAND)
-          .setTitle(chunks.length > 1 ? `🌿 Halcyon — working links (${idx + 1}/${chunks.length})` : "🌿 Halcyon — working links")
-          .setDescription(desc)
-          .setFooter({
-            text: "Pick the one that beats your school's filter — this list is always current.",
-          })
-      );
-      // At most 10 embeds per message and 6000 chars total, so send the first
-      // embed in the reply and any overflow as ephemeral follow-ups.
-      await i.reply({ embeds: [embeds[0]], flags: MessageFlags.Ephemeral });
-      for (const embed of embeds.slice(1)) {
-        await i.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
-      }
+      await i.reply({ ...buildLinksPage(mirrors, 0), flags: MessageFlags.Ephemeral });
     } else if (i.commandName === "status") {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       const mirrors = await fetchMirrors();
