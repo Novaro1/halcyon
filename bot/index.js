@@ -837,7 +837,14 @@ const commands = [
     ),
   new SlashCommandBuilder()
     .setName("status")
-    .setDescription("Check which Halcyon links are reachable right now"),
+    .setDescription("Check which Halcyon links are reachable right now")
+    .addStringOption((o) =>
+      o
+        .setName("filters")
+        .setDescription("Only check links that beat ALL of these filters (comma-separated, e.g. Linewize, iBoss)")
+        .setRequired(false)
+        .setAutocomplete(true)
+    ),
   new SlashCommandBuilder()
     .setName("check")
     .setDescription("Check which school filters block or clear a link")
@@ -1078,7 +1085,7 @@ client.on("interactionCreate", async (i) => {
       return handleCheckSubmit(i);
     }
     if (i.isAutocomplete()) {
-      if (i.commandName === "links") return handleLinksAutocomplete(i);
+      if (i.commandName === "links" || i.commandName === "status") return handleLinksAutocomplete(i);
       return i.respond([]).catch(() => {});
     }
     if (!i.isChatInputCommand()) return;
@@ -1089,7 +1096,19 @@ client.on("interactionCreate", async (i) => {
       await i.reply({ ...buildLinksPage(mirrors, 0, q), flags: MessageFlags.Ephemeral });
     } else if (i.commandName === "status") {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
-      const mirrors = await fetchMirrors();
+      const q = i.options.getString("filters") || "";
+      const terms = parseFilterQuery(q);
+      const mirrors = (await fetchMirrors()).filter((m) => linkMatchesTerms(m, terms));
+      const label = terms.length
+        ? ` beating ${q.split(",").map((s) => s.trim()).filter(Boolean).join(" + ")}`
+        : "";
+      if (!mirrors.length) {
+        return i.editReply(
+          terms.length
+            ? `No links are tagged as beating **${q.split(",").map((s) => s.trim()).filter(Boolean).join(" + ")}**. Try fewer filters, or \`/status\` with no filter.`
+            : "_No links configured._"
+        );
+      }
       const results = await Promise.all(mirrors.map((m) => probe(m.url)));
       const rows = results.map((r) => {
         const emoji = STATE_EMOJI[r.state] || "⚪";
@@ -1100,7 +1119,7 @@ client.on("interactionCreate", async (i) => {
       const up = results.filter((r) => r.state === UP).length;
       const embed = new EmbedBuilder()
         .setColor(BRAND)
-        .setTitle(`Halcyon — link status (${up}/${results.length} healthy)`)
+        .setTitle(`Halcyon — link status${label} (${up}/${results.length} healthy)`)
         .setDescription(rows.join("\n") || "_No links configured._");
       await i.editReply({ embeds: [embed] });
     } else if (i.commandName === "check") {

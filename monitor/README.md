@@ -34,6 +34,24 @@ For a quick one-shot manual check:
 node monitor/games-check.mjs      # 🟢/🟠/🔴 per source, non-zero exit if any is not UP
 ```
 
+## KV integrity checks (one-shot)
+
+Two complementary checks on the gate KV's link labels — both read the KV via the gate
+API (secret from `BOT_LINKS_SECRET`, else pulled over `ssh $VPS_HOST` from
+`~/halcyon/bot/.env`):
+
+```bash
+node monitor/drift-check.mjs      # tag accuracy: claimed `filters` vs live Filter Fleet verdicts
+node monitor/cloak-check.mjs      # Linewize-proofing: every Linewize-tagged link serves ZERO literal /wisp/
+```
+
+- **drift-check** catches a tag the domain no longer beats (OVER-PROMISE) or could add.
+- **cloak-check** catches the other axis Filter Fleet can't see — the on-device `/wisp/`
+  WebSocket-path trigger. A Linewize tag requires a randomized tunnel (relay or cloaked
+  same-origin front); cloak-check exits non-zero on any real `/wisp/` leak. Password-gated
+  fronts (the VPS origin + its FreeDNS subs) report `gated` — proof-by-construction, not a
+  failure. See [`deploy/OPS.md`](../deploy/OPS.md) for how to rebuild a leaking front.
+
 ## Deploy on a GCE e2-micro (free tier)
 
 Create the VM (free-tier: `e2-micro`, `pd-standard` ≤30GB, in `us-west1`/`us-central1`/`us-east1`):
