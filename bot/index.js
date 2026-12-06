@@ -827,7 +827,14 @@ async function heartbeatTick() {
 const commands = [
   new SlashCommandBuilder()
     .setName("links")
-    .setDescription("Get the current working Halcyon links"),
+    .setDescription("Get the current working Halcyon links")
+    .addStringOption((o) =>
+      o
+        .setName("filters")
+        .setDescription("Only show links that beat ALL of these filters (comma-separated, e.g. Linewize, iBoss)")
+        .setRequired(false)
+        .setAutocomplete(true)
+    ),
   new SlashCommandBuilder()
     .setName("status")
     .setDescription("Check which Halcyon links are reachable right now"),
@@ -944,41 +951,105 @@ client.once("ready", async () => {
 // break across a bot restart.
 const LINKS_PER_PAGE = 5;
 
-function buildLinksPage(mirrors, page) {
+// Parse the comma-separated "filters" query into a list of lowercased terms.
+function parseFilterQuery(q) {
+  return String(q || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+// A link "beats" a term if any of its filter tags contains that term (substring,
+// case-insensitive — so "blocksi" matches "Blocksi Web"). With several terms the
+// link must beat ALL of them (AND).
+function linkMatchesTerms(mirror, terms) {
+  if (!terms.length) return true;
+  const tags = (Array.isArray(mirror.filters) ? mirror.filters : []).map((f) => String(f).toLowerCase());
+  return terms.every((t) => tags.some((tag) => tag.includes(t)));
+}
+
+// Distinct filter names across all mirrors, for autocomplete suggestions.
+function allFilterNames(mirrors) {
+  const seen = new Map(); // lower -> original casing
+  for (const m of mirrors) {
+    for (const f of Array.isArray(m.filters) ? m.filters : []) {
+      const k = String(f).toLowerCase();
+      if (!seen.has(k)) seen.set(k, String(f));
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+// Autocomplete for the /links "filters" option. Completes the last comma-separated
+// segment against the live set of filter names, keeping any already-typed ones.
+async function handleLinksAutocomplete(i) {
+  const focused = i.options.getFocused() || "";
+  const mirrors = await fetchMirrors();
+  const names = allFilterNames(mirrors);
+  const parts = focused.split(",");
+  const last = parts[parts.length - 1].trim().toLowerCase();
+  const prefix = parts.slice(0, -1).map((s) => s.trim()).filter(Boolean);
+  const prefixLower = prefix.map((s) => s.toLowerCase());
+  const choices = names
+    .filter((n) => n.toLowerCase().includes(last) && !prefixLower.includes(n.toLowerCase()))
+    .slice(0, 25)
+    .map((n) => {
+      const full = [...prefix, n].join(", ");
+      return { name: full.length <= 100 ? full : n, value: full.slice(0, 100) };
+    });
+  return i.respond(choices).catch(() => {});
+}
+
+function buildLinksPage(allMirrors, page, filterQuery = "") {
+  const terms = parseFilterQuery(filterQuery);
+  const mirrors = allMirrors.filter((m) => linkMatchesTerms(m, terms));
   const total = mirrors.length;
   const pages = Math.max(1, Math.ceil(total / LINKS_PER_PAGE));
   const p = Math.min(Math.max(page, 0), pages - 1);
   const slice = mirrors.slice(p * LINKS_PER_PAGE, p * LINKS_PER_PAGE + LINKS_PER_PAGE);
-  const desc = total
-    ? slice
-        .map((m) => {
-          const beats =
-            Array.isArray(m.filters) && m.filters.length
-              ? `\n   ↳ beats: **${m.filters.join(", ")}**`
-              : "";
-          return `• ${m.url}${beats}`;
-        })
-        .join("\n")
-    : "_No links available right now — check back soon._";
+  const filterLabel = terms.length
+    ? ` beating ${filterQuery.split(",").map((s) => s.trim()).filter(Boolean).join(" + ")}`
+    : "";
+  let desc;
+  if (!total) {
+    desc = terms.length
+      ? `_No links currently beat **${filterQuery.split(",").map((s) => s.trim()).filter(Boolean).join(" + ")}**._\nTry fewer filters, or \`/links\` with no filter to see them all.`
+      : "_No links available right now — check back soon._";
+  } else {
+    desc = slice
+      .map((m) => {
+        const beats =
+          Array.isArray(m.filters) && m.filters.length
+            ? `\n   ↳ beats: **${m.filters.join(", ")}**`
+            : "";
+        return `• ${m.url}${beats}`;
+      })
+      .join("\n");
+  }
   const embed = new EmbedBuilder()
     .setColor(BRAND)
-    .setTitle("🌿 Halcyon — working links")
+    .setTitle(`🌿 Halcyon — working links${filterLabel}`)
     .setDescription(desc)
     .setFooter({
-      text: `Page ${p + 1}/${pages} · ${total} link${total === 1 ? "" : "s"} · pick the one that beats your filter`,
+      text: `Page ${p + 1}/${pages} · ${total} link${total === 1 ? "" : "s"}${terms.length ? " match" : ""} · pick the one that beats your filter`,
     });
   const components = [];
-  if (pages > 1) {
+  // Encode the active filter query in the button id so paging keeps it (stateless).
+  const q = encodeURIComponent(filterQuery || "");
+  const prevId = `links_page_${p - 1}_${q}`;
+  const nextId = `links_page_${p + 1}_${q}`;
+  // Discord customId cap is 100 chars; only add the pager if it fits and is needed.
+  if (pages > 1 && prevId.length <= 100 && nextId.length <= 100) {
     components.push(
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setCustomId(`links_page_${p - 1}`)
+          .setCustomId(prevId)
           .setEmoji("◀")
           .setLabel("Prev")
           .setStyle(ButtonStyle.Secondary)
           .setDisabled(p === 0),
         new ButtonBuilder()
-          .setCustomId(`links_page_${p + 1}`)
+          .setCustomId(nextId)
           .setEmoji("▶")
           .setLabel("Next")
           .setStyle(ButtonStyle.Secondary)
@@ -995,18 +1066,27 @@ client.on("interactionCreate", async (i) => {
       return i.showModal(buildCheckModal());
     }
     if (i.isButton() && i.customId.startsWith("links_page_")) {
-      const page = parseInt(i.customId.slice("links_page_".length), 10) || 0;
+      const rest = i.customId.slice("links_page_".length);
+      const us = rest.indexOf("_");
+      const pageStr = us === -1 ? rest : rest.slice(0, us);
+      const q = us === -1 ? "" : decodeURIComponent(rest.slice(us + 1));
+      const page = parseInt(pageStr, 10) || 0;
       const mirrors = await fetchMirrors();
-      return i.update(buildLinksPage(mirrors, page));
+      return i.update(buildLinksPage(mirrors, page, q));
     }
     if (i.isModalSubmit() && i.customId === "halcyon_check_modal") {
       return handleCheckSubmit(i);
+    }
+    if (i.isAutocomplete()) {
+      if (i.commandName === "links") return handleLinksAutocomplete(i);
+      return i.respond([]).catch(() => {});
     }
     if (!i.isChatInputCommand()) return;
 
     if (i.commandName === "links") {
       const mirrors = await fetchMirrors();
-      await i.reply({ ...buildLinksPage(mirrors, 0), flags: MessageFlags.Ephemeral });
+      const q = i.options.getString("filters") || "";
+      await i.reply({ ...buildLinksPage(mirrors, 0, q), flags: MessageFlags.Ephemeral });
     } else if (i.commandName === "status") {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       const mirrors = await fetchMirrors();
