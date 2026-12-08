@@ -139,6 +139,53 @@ export async function probeGameSources(opts = {}) {
   return Promise.all(specs.map((s) => probeAsset(s, opts)));
 }
 
+// Per-FRONT catalog check. The source probes above tell us the upstream game
+// repos are alive — but that's useless if a mirror doesn't actually SERVE
+// games.json (the catalog the Games grid is built from). A build/deploy that
+// drops games.json makes the Games tab show nothing on that front while the
+// mirror itself stays green and the upstreams stay green — exactly the outage
+// that slips past every other check. This fetches <front>/games.json on each
+// given front and verifies it's a non-empty JSON array. Results use the same
+// shape as probe()/probeGameSources so they flow straight into StatusMonitor.
+// NOTE: pass only PUBLIC mirror fronts — never the backend — so an alert line
+// can't leak the unadvertised backend hostname.
+export async function probeCatalogs(fronts, { timeoutMs = 10000 } = {}) {
+  return Promise.all((fronts || []).map(async (base) => {
+    const url = String(base).replace(/\/?$/, "/") + "games.json";
+    let host; try { host = new URL(base).hostname; } catch { host = base; }
+    const label = `games catalog: ${host}`;
+    const started = Date.now();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        cache: "no-store",
+        redirect: "follow",
+        signal: ctrl.signal,
+        headers: { "User-Agent": "HalcyonGamesCheck/1.0 (+catalog)" },
+      });
+      if (res.status !== 200) {
+        return {
+          url, label,
+          state: res.status >= 500 ? DEGRADED : DOWN,
+          reason: `catalog HTTP ${res.status}` + (res.status === 404 ? " — games.json not deployed on this front" : ""),
+          status: res.status, ms: Date.now() - started,
+        };
+      }
+      const txt = await res.text();
+      let arr;
+      try { arr = JSON.parse(txt); } catch { return { url, label, state: DOWN, reason: "catalog is not valid JSON (served an error/HTML page?)", status: 200, ms: Date.now() - started }; }
+      if (!Array.isArray(arr) || arr.length === 0) return { url, label, state: DOWN, reason: "catalog is empty or not an array", status: 200, ms: Date.now() - started };
+      return { url, label, state: UP, reason: `ok (${arr.length} games)`, status: 200, ms: Date.now() - started };
+    } catch (e) {
+      const reason = e.name === "AbortError" ? `no response in ${timeoutMs / 1000}s (timeout)` : e.message || "unreachable";
+      return { url, label, state: DOWN, reason, status: null, ms: Date.now() - started };
+    } finally {
+      clearTimeout(timer);
+    }
+  }));
+}
+
 // Ad-hoc CLI: `node monitor/games-check.mjs` prints a one-shot verdict for each
 // source. Handy for a quick manual "are my game upstreams alive?" check.
 if (import.meta.url === `file://${process.argv[1]}`) {
