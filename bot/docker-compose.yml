@@ -31,6 +31,8 @@ services:
       STATUS_ALERT_CHANNEL_ID: ${STATUS_ALERT_CHANNEL_ID:-}
       STATUS_ALERT_ROLE_ID: ${STATUS_ALERT_ROLE_ID:-}
       STATUS_CONFIRM_THRESHOLD: ${STATUS_CONFIRM_THRESHOLD:-2}
+      # Also watch each healthy mirror's /games.json catalog (Games tab). Set to 0 to disable.
+      GAMES_CHECK: ${GAMES_CHECK:-1}
       # --- new-link auto-announce ---
       LINKS_CHANNEL_ID: ${LINKS_CHANNEL_ID:-}
       HALCYON_ANNOUNCED_FILE: /data/state/announced-links.json

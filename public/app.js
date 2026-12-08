@@ -151,8 +151,22 @@
     gamesLoaded = true;
     requestPersist();   // keep game saves from being evicted under storage pressure
     try {
-      const res = await fetch("games.json", { cache: "force-cache" });
-      const games = await res.json();
+      // The catalog is large + static, so prefer the HTTP cache — but NEVER let a
+      // transient failure get pinned: if the cached/first response is missing or
+      // unparseable (e.g. a stale 404 cached from a moment the file wasn't
+      // deployed), retry bypassing the cache so it self-heals instead of staying
+      // broken until the cache evicts.
+      let games;
+      try {
+        const res = await fetch("games.json", { cache: "force-cache" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        games = await res.json();
+        if (!Array.isArray(games)) throw new Error("not an array");
+      } catch {
+        const res = await fetch("games.json", { cache: "reload" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        games = await res.json();
+      }
       // Build a normalized-title lookup for resolving the curated shelves.
       const byTitle = new Map();
       for (const g of games) { const k = gnorm(g.title || g.slug); if (k && !byTitle.has(k)) byTitle.set(k, g); }
@@ -183,6 +197,7 @@
       for (const g of games) frag.appendChild(gameTile(g));
       gamesGrid.appendChild(frag);
     } catch (e) {
+      gamesLoaded = false; // let reopening the Games tab try again
       gamesGrid.textContent = "Couldn't load the game list — try again.";
     }
   }
