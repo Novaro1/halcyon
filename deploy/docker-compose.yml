@@ -46,6 +46,16 @@ services:
     expose:
       - "8080" # internal only; Caddy is the public face
 
+  relay:
+    # Cloud-mirror backhaul, on THIS box (free egress). Serves a cloaked
+    # same-origin front + maps its random tunnel path -> halcyon:8080 /wisp/.
+    build: ./relay-vps
+    restart: unless-stopped
+    depends_on:
+      - halcyon
+    expose:
+      - "8080"
+
   caddy:
     image: caddy:2
     restart: unless-stopped

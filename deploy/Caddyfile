@@ -14,6 +14,17 @@
 	}
 }
 
+# Cloud-mirror relay endpoint -> relay container (keeps the backhaul on this
+# box = free egress). Host-specific, so it wins over the :443 catch-all; every
+# other domain still proxies to halcyon:8080.
+cdn.halcyoncentral.com {
+	tls {
+		issuer acme
+		issuer zerossl {$ZEROSSL_API_KEY}
+	}
+	reverse_proxy relay:8080
+}
+
 # Redirect plain HTTP to HTTPS for any host (ACME challenges still handled).
 :80 {
 	redir https://{host}{uri} permanent

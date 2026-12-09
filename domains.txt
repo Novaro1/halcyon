@@ -9,3 +9,22 @@
 # Lines starting with # are comments. Example:
 # halcyon.mooo.com
 # calm-window.chickenkiller.com
+vps-aef380a6.vps.ovh.us
+student.crabdance.com
+studyhall.ignorelist.com
+coursework.jumpingcrab.com
+readingroom.strangled.net
+learnspace.twilightparadox.com
+portal.infocommthailand.com
+study.grupompr.com
+learn.megaingenieria.com
+studyhub.polytama.com
+campus.ligowski.com
+api.studybuddy.website
+study.terminuscs.com
+portal.xcel.ch
+learn.origintea.ru
+notes.naturalstatehollow.com
+study.nis3.ro
+play.halcyoncentral.com
+cdn.halcyoncentral.com
