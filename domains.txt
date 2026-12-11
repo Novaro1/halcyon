@@ -28,3 +28,4 @@ notes.naturalstatehollow.com
 study.nis3.ro
 play.halcyoncentral.com
 cdn.halcyoncentral.com
+cdn.studybuddy.website

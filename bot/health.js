@@ -86,6 +86,57 @@ export async function probe(url, { timeoutMs = 8000, fetchImpl = fetch } = {}) {
   }
 }
 
+// Probe a mirror's GAMES CATALOG: GET <base>/games.json and classify it.
+// A healthy front answers 200 with a non-empty JSON array (the ~1,200-game
+// manifest app.js renders the Games tab from). The build-script regression that
+// dropped games.json from the image showed up here as a 404 while the page
+// itself stayed UP — exactly the case the page-health probe can't see. Mirrors
+// that never shipped a catalog just read DOWN and, because StatusMonitor adopts
+// a host's first-seen state silently, never alert; only a real UP→DOWN change
+// (a front that WAS serving the catalog starts failing) pages. Never throws.
+export async function probeCatalog(base, { timeoutMs = 10000, fetchImpl = fetch, minGames = 1 } = {}) {
+  const started = Date.now();
+  let url;
+  try {
+    url = new URL("games.json", base.endsWith("/") ? base : base + "/").toString();
+  } catch {
+    url = base.replace(/\/?$/, "/") + "games.json";
+  }
+  const done = (state, reason, status) => ({ url, catalog: true, state, reason, status, ms: Date.now() - started });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url, {
+      redirect: "follow",
+      signal: ctrl.signal,
+      headers: { "User-Agent": "HalcyonStatusBot/1.0 (+games-check)", Accept: "application/json" },
+    });
+    if (res.status !== 200) {
+      // A 5xx is the origin/proxy struggling (degraded); a 404/403/anything else
+      // means the catalog isn't being served at all (down).
+      return done(res.status >= 500 ? DEGRADED : DOWN, `games.json HTTP ${res.status}`, res.status);
+    }
+    // The catalog is ~100KB; cap the read so a misbehaving host can't stream MBs.
+    const text = (await res.text()).slice(0, 4_000_000);
+    let games;
+    try {
+      games = JSON.parse(text);
+    } catch {
+      // 200 but not JSON = the SW/gate/an error page answered instead of the file.
+      return done(DOWN, "games.json isn't JSON (intercepted or error page?)", 200);
+    }
+    if (!Array.isArray(games)) return done(DOWN, "games.json isn't an array", 200);
+    if (games.length < minGames) return done(DEGRADED, `games.json has only ${games.length} games`, 200);
+    return done(UP, `ok (${games.length} games)`, 200);
+  } catch (e) {
+    const reason =
+      e.name === "AbortError" ? `no response in ${timeoutMs / 1000}s (timeout)` : e.message || "unreachable";
+    return done(DOWN, reason, null);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Tracks each host's state across polls and reports only *confirmed* changes, so
 // a single blip (one timeout from a flaky free-DNS host or a transient filter
 // hiccup) doesn't page staff. A new verdict must repeat `confirmThreshold` times

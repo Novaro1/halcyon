@@ -36,7 +36,7 @@ import {
 } from "discord.js";
 import { resolve4 } from "node:dns/promises";
 import { readFile, appendFile, writeFile } from "node:fs/promises";
-import { probe, StatusMonitor, formatAlert, STATE_EMOJI, UP, DEGRADED, DOWN } from "./health.js";
+import { probe, probeCatalog, StatusMonitor, formatAlert, STATE_EMOJI, UP, DEGRADED, DOWN } from "./health.js";
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.DISCORD_CLIENT_ID;
@@ -64,6 +64,10 @@ const STATUS_ALERT_CHANNEL_ID = process.env.STATUS_ALERT_CHANNEL_ID || "";
 const STATUS_ALERT_ROLE_ID = process.env.STATUS_ALERT_ROLE_ID || "";
 // How many polls in a row a new state must hold before it's alerted (anti-flap).
 const STATUS_CONFIRM = Number(process.env.STATUS_CONFIRM_THRESHOLD || 2);
+// Also probe each healthy mirror's /games.json catalog, so a broken Games tab
+// (e.g. the build-script regression that 404'd games.json while the page stayed
+// up) actually pages the ops channel. Set GAMES_CHECK=0 to turn it off.
+const GAMES_CHECK = process.env.GAMES_CHECK !== "0";
 
 // --- Weekly heartbeat ---
 // A once-a-week community "check-in" post (links up, member count, a friendly
@@ -673,12 +677,22 @@ function hostLabel(url) {
 async function probeAll() {
   const mirrors = await fetchMirrors();
   const results = await Promise.all(mirrors.map((m) => probe(m.url)));
+  // Only check the games catalog on mirrors whose PAGE is healthy. If the whole
+  // mirror is down, the page alert already covers it and a games.json failure is
+  // just a symptom; checking only UP fronts keeps the games signal clean and
+  // avoids double-paging. A front that's up but serving a broken catalog is the
+  // one case the page probe misses — and the one this catches.
+  let catalogs = [];
+  if (GAMES_CHECK) {
+    const live = results.filter((r) => r.state === UP);
+    catalogs = await Promise.all(live.map((r) => probeCatalog(r.url)));
+  }
   let gate = null;
   if (GATE_URL) {
     const up = await ping(GATE_URL);
     gate = { url: GATE_URL, state: up ? UP : DOWN, reason: up ? "ok" : "unreachable", gate: true };
   }
-  return { results, gate };
+  return { results, catalogs, gate };
 }
 
 // Public board content — an honest summary. A mirror counts as healthy only if
@@ -738,7 +752,11 @@ async function postAlerts(transitions) {
     return console.error("[status] alert channel missing/not text — check STATUS_ALERT_CHANNEL_ID + bot access");
   }
   for (const t of transitions) {
-    const label = t.result.gate ? "login gate" : hostLabel(t.key);
+    const label = t.result.gate
+      ? "login gate"
+      : t.result.catalog
+      ? `games · ${hostLabel(t.key)}`
+      : hostLabel(t.key);
     const line = formatAlert(t, { label, roleId: STATUS_ALERT_ROLE_ID });
     await ch.send(line).catch((e) => console.error("[status] alert send failed:", e.message));
   }
@@ -753,7 +771,7 @@ async function pollCycle() {
   if (!statusMessage) await ensureStatusMessage(payload);
   else await statusMessage.edit(payload).catch(async () => { statusMessage = null; await ensureStatusMessage(payload); });
 
-  const all = [...snap.results, ...(snap.gate ? [snap.gate] : [])];
+  const all = [...snap.results, ...(snap.catalogs || []), ...(snap.gate ? [snap.gate] : [])];
   const transitions = monitor.update(all);
   if (transitions.length) {
     console.log("[status] " + transitions.map((t) => `${hostLabel(t.key)} ${t.from}→${t.to}`).join(", "));
@@ -913,7 +931,7 @@ client.once("ready", async () => {
     await pollCycle().catch((e) => console.error("[status] first poll failed:", e.message));
     setInterval(() => pollCycle().catch(() => {}), Math.max(1, STATUS_INTERVAL_MIN) * 60000);
     console.log(
-      `[status] polling every ${STATUS_INTERVAL_MIN}m, confirm=${STATUS_CONFIRM}, ` +
+      `[status] polling every ${STATUS_INTERVAL_MIN}m, confirm=${STATUS_CONFIRM}, games-check ${GAMES_CHECK ? "on" : "off"}, ` +
         (STATUS_ALERT_CHANNEL_ID ? `alerts → channel ${STATUS_ALERT_CHANNEL_ID}` : "alerts off (set STATUS_ALERT_CHANNEL_ID)")
     );
   } else {

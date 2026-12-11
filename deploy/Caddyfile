@@ -17,7 +17,7 @@
 # Cloud-mirror relay endpoint -> relay container (keeps the backhaul on this
 # box = free egress). Host-specific, so it wins over the :443 catch-all; every
 # other domain still proxies to halcyon:8080.
-cdn.halcyoncentral.com {
+cdn.halcyoncentral.com, cdn.studybuddy.website {
 	tls {
 		issuer acme
 		issuer zerossl {$ZEROSSL_API_KEY}
