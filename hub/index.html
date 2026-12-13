@@ -106,6 +106,7 @@
       .member-link { display: block; text-align: center; margin-top: 16px; font-size: 14px; }
       .member-link a { color: var(--muted); text-decoration: none; border-bottom: 1px dashed var(--stroke); }
       .member-link a:hover { color: var(--text); }
+      .opens { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 14px; }
       .demo-note { text-align: center; color: var(--faint); font-size: 13px; margin-top: 12px; min-height: 18px; }
 
       /* ---- features ---- */
@@ -229,14 +230,9 @@
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 4a19 19 0 0 0-4.9-1.5l-.3.5A17 17 0 0 1 18 4.6 17.6 17.6 0 0 0 6 4.6 17 17 0 0 1 9.2 3l-.3-.5A19 19 0 0 0 4 4C1.6 7.7 1 11.3 1.2 14.8A19 19 0 0 0 7 17.8l.4-.6a12 12 0 0 1-1.9-.9l.5-.4a13.6 13.6 0 0 0 11.8 0l.5.4a12 12 0 0 1-1.9.9l.4.6a19 19 0 0 0 5.8-3C23.1 10.7 22.1 7.1 20 4ZM8.4 13.3c-.9 0-1.7-.9-1.7-1.9s.8-1.9 1.7-1.9 1.7.9 1.7 1.9-.8 1.9-1.7 1.9Zm7.2 0c-.9 0-1.7-.9-1.7-1.9s.8-1.9 1.7-1.9 1.7.9 1.7 1.9-.8 1.9-1.7 1.9Z"/></svg>
             Join the Discord for links
           </a>
-          <a class="btn btn-try" id="try" href="#" target="_blank" rel="noopener" hidden>
-            <span class="dot" id="demodot"></span> Try it now
-          </a>
         </div>
+        <div class="opens" id="opens" hidden></div>
         <p class="demo-note" id="demonote"></p>
-        <span class="member-link">
-          <a id="memberlink" href="#" hidden>Already a member? Reveal your links &rarr;</a>
-        </span>
       </header>
 
       <section class="features" aria-label="Why Halcyon">
@@ -325,29 +321,41 @@
               if (el) { el.href = data.discord; el.hidden = false; }
             }
           }
-          if (data.gate && !String(data.gate).includes("__GATE_URL__")) {
-            const m = $("#memberlink");
-            m.href = data.gate; m.hidden = false;
-          }
-          // Optional public "try it" demo link + live reachability check.
-          const demo = data.demo && data.demo.url;
-          if (demo) {
-            const t = $("#try");
-            t.href = demo; t.hidden = false;
-            const dot = $("#demodot"), note = $("#demonote");
-            const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), 7000);
-            fetch(demo, { mode: "no-cors", signal: ctrl.signal })
-              .then(() => {
-                clearTimeout(timer);
-                dot.classList.add("up");
-                note.textContent = "Demo looks reachable from your network. Join for the full list.";
-              })
-              .catch(() => {
-                clearTimeout(timer);
-                dot.classList.add("down");
-                note.textContent = "Demo looks blocked here, join the Discord for a dozen more that aren't.";
-              });
+          // A few open mirrors anyone can use, each with a live reachability dot
+          // checked from the visitor's own network. Everything else lives behind the
+          // Discord dispenser (one working link at a time).
+          const opens = Array.isArray(data.open) ? data.open : [];
+          if (opens.length) {
+            const box = $("#opens");
+            box.hidden = false;
+            const note = $("#demonote");
+            if (data.note) note.textContent = data.note;
+            let anyUp = false, settled = 0;
+            opens.forEach((o) => {
+              if (!o || !o.url) { settled++; return; }
+              const a = document.createElement("a");
+              a.className = "btn btn-try";
+              a.href = o.url;
+              a.target = "_blank";
+              a.rel = "noopener";
+              const dot = document.createElement("span");
+              dot.className = "dot";
+              a.appendChild(dot);
+              a.appendChild(document.createTextNode(" " + (o.name || o.url)));
+              box.appendChild(a);
+              const ctrl = new AbortController();
+              const timer = setTimeout(() => ctrl.abort(), 7000);
+              fetch(o.url, { mode: "no-cors", signal: ctrl.signal })
+                .then(() => { dot.classList.add("up"); anyUp = true; })
+                .catch(() => { dot.classList.add("down"); })
+                .finally(() => {
+                  clearTimeout(timer);
+                  if (++settled === opens.length && !anyUp) {
+                    note.textContent =
+                      "All of these look blocked on your network — join the Discord and use the dispenser for one that isn't.";
+                  }
+                });
+            });
           }
         })
         .catch(() => {});

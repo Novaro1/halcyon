@@ -1,0 +1,34 @@
+name: GitGuardian secret scan
+
+# Scans every push and PR for committed secrets before they can leak from this
+# PUBLIC repo — API keys/tokens, the Discord bot token, the gate key
+# (BOT_LINKS_SECRET), the Firestore service-account key, and per-build tunnel
+# paths. Complements the .gitignore discipline that currently keeps those out.
+#
+# Requires one repo secret: GITGUARDIAN_API_KEY
+#   GitHub → Settings → Secrets and variables → Actions → New repository secret
+#   (value = a GitGuardian personal access token / service-account key)
+# Until that secret is set the job fails fast with an auth error — that's expected.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scanning:
+    name: GitGuardian scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history so the pushed/PR commit range can be scanned
+      - uses: GitGuardian/ggshield-action@v1.57.0
+        env:
+          GITHUB_PUSH_BEFORE_SHA: ${{ github.event.before }}
+          GITHUB_PUSH_BASE_SHA: ${{ github.event.base }}
+          GITHUB_PULL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GITGUARDIAN_API_KEY: ${{ secrets.GITGUARDIAN_API_KEY }}
