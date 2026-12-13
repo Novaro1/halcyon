@@ -57,7 +57,6 @@ const BRAND = 0x1fd1a3;
 const MEMBER_ROLE_ID = process.env.MEMBER_ROLE_ID || "";          // require this role
 const DOMAINS_FILE = process.env.HALCYON_DOMAINS_FILE || "/data/domains.txt";
 const CNAME_TARGET = process.env.HALCYON_CNAME_TARGET || "vps-aef380a6.vps.ovh.us";
-const COMMUNITY_CH = process.env.COMMUNITY_LINKS_CHANNEL_ID || "";  // optional
 const MAX_PER_DAY = Number(process.env.BYOD_MAX_PER_DAY || 3);
 let SERVER_IP = process.env.HALCYON_SERVER_IP || "";
 
@@ -85,14 +84,6 @@ const HEARTBEAT_FILE = process.env.HALCYON_HEARTBEAT_FILE || "/data/state/heartb
 const HEARTBEAT_ENABLED = String(process.env.HEARTBEAT_ENABLED ?? "1") !== "0";
 const HEARTBEAT_TEST = String(process.env.HEARTBEAT_TEST ?? "0") === "1"; // fire once on boot (verify)
 let heartbeatLastDate = null; // "YYYY-MM-DD" (UTC) of the last fire, persisted
-
-// --- Auto-announce new links ---
-// When a new link appears in the list, post it to this channel with the filters
-// it's unblocked on and @mention the matching "Filter: <name>" roles. Blank = off.
-const LINKS_CHANNEL_ID = process.env.LINKS_CHANNEL_ID || "";
-// Remembers which link URLs have been announced (persist via a mounted volume; if
-// the file is lost, the current list is re-seeded silently — no re-spam).
-const ANNOUNCED_FILE = process.env.HALCYON_ANNOUNCED_FILE || "/data/state/announced-links.json";
 // Dispenser weekly quota — a LADDER, never unlimited (except staff, an admin
 // convenience). Base for everyone, a bump for boosters, and higher caps the more
 // invites you've earned (the invite-reward roles). Highest matching tier wins.
@@ -194,92 +185,6 @@ async function writeLink(op, payload) {
   }
 }
 
-// ---- Auto-announce new links ----------------------------------------------
-// New links in the list get posted to LINKS_CHANNEL_ID with their filter coverage
-// (stored per-link as `filters` in LINKS_JSON) and an @mention of each matching
-// "Filter: <name>" role, so members only get pinged for links that work on their
-// school's filter.
-let filterRoleMap = new Map(); // lowercased filter name -> role id
-let announced = null; // Set of already-announced link URLs (null until loaded)
-
-async function buildFilterRoleMap() {
-  filterRoleMap = new Map();
-  if (!GUILD_ID) return;
-  try {
-    const guild = await client.guilds.fetch(GUILD_ID);
-    const roles = await guild.roles.fetch();
-    for (const role of roles.values()) {
-      const m = role.name.match(/^Filter:\s*(.+)$/i);
-      if (m) filterRoleMap.set(m[1].trim().toLowerCase(), role.id);
-    }
-    console.log(`[announce] ${filterRoleMap.size} "Filter:" role(s) found`);
-  } catch (e) {
-    console.error("[announce] couldn't fetch roles:", e.message);
-  }
-}
-
-async function loadAnnounced() {
-  try {
-    return new Set(JSON.parse(await readFile(ANNOUNCED_FILE, "utf8")));
-  } catch {
-    return null; // missing/unreadable → treat as first run
-  }
-}
-async function saveAnnounced() {
-  try {
-    await writeFile(ANNOUNCED_FILE, JSON.stringify([...announced]));
-  } catch (e) {
-    console.error("[announce] couldn't save state:", e.message);
-  }
-}
-
-function announcement(link) {
-  const filters = Array.isArray(link.filters) ? link.filters : [];
-  const roleIds = [];
-  for (const f of filters) {
-    const id = filterRoleMap.get(String(f).trim().toLowerCase());
-    if (id) roleIds.push(id);
-  }
-  const lines = ["🔓 **New link added!**", "```", link.url, "```"];
-  if (filters.length) lines.push(`Unblocked on: **${filters.join(", ")}**`);
-  else lines.push("_Run `/check all` on it in the filter-check channel to see what it clears._");
-  if (roleIds.length) lines.push(roleIds.map((id) => `<@&${id}>`).join(" "));
-  return { content: lines.join("\n"), allowedMentions: { roles: roleIds } };
-}
-
-async function announceNewLinks() {
-  if (!LINKS_CHANNEL_ID) return;
-  const links = await fetchMirrors();
-  if (!links.length) return;
-  if (announced === null) {
-    const loaded = await loadAnnounced();
-    if (loaded === null) {
-      // First run: adopt the current list silently so we don't spam-announce every
-      // existing link — only links added from here on get announced.
-      announced = new Set(links.map((l) => l.url));
-      await saveAnnounced();
-      console.log(`[announce] seeded ${announced.size} existing links (none announced on first run)`);
-      return;
-    }
-    announced = loaded;
-  }
-  const fresh = links.filter((l) => l.url && !announced.has(l.url));
-  if (!fresh.length) return;
-  const ch = await client.channels.fetch(LINKS_CHANNEL_ID).catch(() => null);
-  if (!ch || !ch.isTextBased?.()) {
-    return console.error("[announce] channel missing/not text — check LINKS_CHANNEL_ID + bot access");
-  }
-  for (const link of fresh) {
-    const ok = await ch
-      .send(announcement(link))
-      .then(() => true)
-      .catch((e) => (console.error("[announce] post failed:", e.message), false));
-    if (ok) announced.add(link.url);
-  }
-  await saveAnnounced();
-  console.log(`[announce] announced ${fresh.length} new link(s)`);
-}
-
 // Reachable = the server answers with ANY HTTP response (incl. the 401 gate).
 async function ping(url) {
   const ctrl = new AbortController();
@@ -373,7 +278,6 @@ async function handleByodAdd(i) {
   }
 
   const raw = i.options.getString("domain") || "";
-  const share = i.options.getBoolean("share") || false;
   const domain = normalizeDomain(raw);
 
   if (!isValidDomain(domain)) {
@@ -428,19 +332,10 @@ async function handleByodAdd(i) {
   }
   console.log(`[byod] ${i.user.tag} (${i.user.id}) added ${domain}`);
 
-  let msg =
+  const msg =
     `✅ **\`${domain}\`** is now a working Halcyon mirror!\n` +
     `Give it ~30 seconds for the HTTPS certificate, then open it and log in like normal. 🌿`;
 
-  if (share && COMMUNITY_CH) {
-    try {
-      const ch = await i.client.channels.fetch(COMMUNITY_CH);
-      await ch.send(`🌐 New community mirror added by <@${i.user.id}> — <https://${domain}>`);
-      msg += `\nAlso shared it in <#${COMMUNITY_CH}>.`;
-    } catch (e) {
-      console.error("[byod] share post failed:", e);
-    }
-  }
   return i.editReply(msg);
 }
 
@@ -891,9 +786,6 @@ const commands = [
         .addStringOption((o) =>
           o.setName("domain").setDescription("e.g. unblock.example.com").setRequired(true)
         )
-        .addBooleanOption((o) =>
-          o.setName("share").setDescription("Also list it in community-links for everyone?").setRequired(false)
-        )
     ),
   new SlashCommandBuilder()
     .setName("dispenser")
@@ -954,15 +846,6 @@ client.once("ready", async () => {
     );
   } else {
     console.log("[status] STATUS_CHANNEL_ID not set — status board + checker disabled");
-  }
-
-  if (LINKS_CHANNEL_ID) {
-    await buildFilterRoleMap();
-    await announceNewLinks().catch((e) => console.error("[announce] first run failed:", e.message));
-    setInterval(() => announceNewLinks().catch(() => {}), Math.max(1, STATUS_INTERVAL_MIN) * 60000);
-    console.log(`[announce] watching for new links → channel ${LINKS_CHANNEL_ID}`);
-  } else {
-    console.log("[announce] LINKS_CHANNEL_ID not set — new-link auto-announce disabled");
   }
 
   console.log(
@@ -1401,8 +1284,6 @@ client.on("interactionCreate", async (i) => {
             : "\n_No filters set — run /check all in filter-check, then re-run /addlink with the filters it beats._") +
           `\n_${res.count} link(s) total, live now._`
       );
-      // post it to #which-link right away instead of waiting for the next sweep
-      if (LINKS_CHANNEL_ID) announceNewLinks().catch(() => {});
     } else if (i.commandName === "removelink") {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       const url = i.options.getString("url").trim();
