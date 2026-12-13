@@ -1,11 +1,18 @@
 // Halcyon Discord bot — "links via Discord only" distribution + self-serve BYOD.
 //
 // Slash commands:
-//   /links       → the current working domains + the access passphrase (ephemeral)
-//   /status      → live reachability check of each domain (ephemeral)
+//   (member)
+//   [🎲 button] → the link dispenser: members tap a button in a dedicated channel
+//                  and privately get ONE random, currently-live mirror (not the
+//                  whole list). Posted with the staff /dispenser command.
 //   /check <url> → which school filters block/clear a link, via the Filter Fleet
 //                  (public reply; runs the full 13-checker fleet)
 //   /byod add    → a verified member turns a domain THEY own into a Halcyon mirror
+//   (staff — ManageGuild)
+//   /dispenser   → post the dispenser button panel in the current channel
+//   /links       → the full working-links list (staff audit; was member-facing)
+//   /status      → live reachability of every mirror (staff audit; was member-facing)
+//   /addlink, /removelink → manage the gate-KV link set
 //
 // It also runs an auto-updating #status board (STATUS_CHANNEL_ID) with a
 // "Check a link" button → a modal where anyone pastes a URL and privately gets back
@@ -86,6 +93,25 @@ const LINKS_CHANNEL_ID = process.env.LINKS_CHANNEL_ID || "";
 // Remembers which link URLs have been announced (persist via a mounted volume; if
 // the file is lost, the current list is re-seeded silently — no re-spam).
 const ANNOUNCED_FILE = process.env.HALCYON_ANNOUNCED_FILE || "/data/state/announced-links.json";
+// Dispenser weekly quota — a LADDER, never unlimited (except staff, an admin
+// convenience). Base for everyone, a bump for boosters, and higher caps the more
+// invites you've earned (the invite-reward roles). Highest matching tier wins.
+const DISPENSE_WEEKLY_LIMIT = Number(process.env.HALCYON_DISPENSE_WEEKLY || 3); // base, no role
+const DISPENSE_BOOSTER_LIMIT = Number(process.env.HALCYON_DISPENSE_BOOSTER || 8); // server boosters
+const DISPENSE_FILE = process.env.HALCYON_DISPENSE_FILE || "/data/state/dispense.json";
+const STAFF_UNLIMITED = (process.env.HALCYON_STAFF_UNLIMITED || "1") !== "0"; // staff bypass the cap
+// Invite-reward tiers: "RoleName:weeklyLimit" pairs. Role names resolved to IDs on
+// ready. Climbing tiers (more invites) = more weekly links.
+const DISPENSE_TIERS = (process.env.HALCYON_DISPENSE_TIERS || "Recruiter:5,Connector:8,Ambassador:12,Booster:8")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean)
+  .reduce((map, pair) => {
+    const i = pair.lastIndexOf(":");
+    const n = i > 0 ? Number(pair.slice(i + 1)) : NaN;
+    if (i > 0 && n > 0) map[pair.slice(0, i).trim().toLowerCase()] = n;
+    return map;
+  }, {});
 const GATE_URL =
   process.env.HALCYON_GATE_URL ||
   (() => { try { return new URL(LINKS_URL).origin; } catch { return ""; } })();
@@ -825,9 +851,12 @@ async function heartbeatTick() {
 // ------------------------------------------------------------------ commands ---
 
 const commands = [
+  // /links and /status both list the whole mirror set, so they're staff-only now —
+  // members get links one-at-a-time through the dispenser button instead.
   new SlashCommandBuilder()
     .setName("links")
-    .setDescription("Get the current working Halcyon links")
+    .setDescription("Show the full working-links list (staff)")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((o) =>
       o
         .setName("filters")
@@ -837,7 +866,8 @@ const commands = [
     ),
   new SlashCommandBuilder()
     .setName("status")
-    .setDescription("Check which Halcyon links are reachable right now")
+    .setDescription("Check which Halcyon links are reachable right now (staff)")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((o) =>
       o
         .setName("filters")
@@ -865,6 +895,10 @@ const commands = [
           o.setName("share").setDescription("Also list it in community-links for everyone?").setRequired(false)
         )
     ),
+  new SlashCommandBuilder()
+    .setName("dispenser")
+    .setDescription("Post the link-dispenser button panel in this channel (staff)")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
   new SlashCommandBuilder()
     .setName("addlink")
     .setDescription("Add a Halcyon link to the list (staff)")
@@ -905,6 +939,8 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
 client.once("ready", async () => {
   console.log(`Halcyon bot online as ${client.user.tag}`);
+  await buildTierRoleLimits().catch(() => {});
+  await loadDispenseCounts().catch(() => {});
   console.log(
     `BYOD: ${MEMBER_ROLE_ID ? "verified-member-gated" : "any member"}, ` +
       `server IP ${SERVER_IP || "(unknown)"}, ${MAX_PER_DAY}/user/day → ${DOMAINS_FILE}`
@@ -1067,6 +1103,183 @@ function buildLinksPage(allMirrors, page, filterQuery = "") {
   return { embeds: [embed], components };
 }
 
+// --- link dispenser ----------------------------------------------------------
+// A dedicated channel holds one persistent "Get a working link" button (posted by
+// staff with /dispenser). Clicking it hands the member ONE random, currently-live
+// mirror, privately (ephemeral). Blocked on their filter? Click again for another.
+// This replaces dumping the whole list: links stay gated behind the button, and a
+// scraper only ever sees one at a time.
+function shuffle(a) {
+  for (let k = a.length - 1; k > 0; k--) {
+    const j = Math.floor(Math.random() * (k + 1));
+    [a[k], a[j]] = [a[j], a[k]];
+  }
+  return a;
+}
+
+// Pick one random, currently-live mirror. Narrows candidates with the poller's
+// cached health when it's warm, then confirms the chosen one with a fresh probe
+// so we never hand out a link that just went down. Returns {mirror,result} or
+// {mirror:null, reason}.
+async function pickLiveMirror(terms = []) {
+  const mirrors = (await fetchMirrors()).filter((m) => linkMatchesTerms(m, terms));
+  if (!mirrors.length) return { mirror: null, reason: "none" };
+  // Prefer hosts the background poller last saw UP; fall back to all when the
+  // poller is cold/disabled (stateOf → null for every host).
+  let pool = mirrors.filter((m) => monitor.stateOf(m.url) === UP);
+  if (!pool.length) pool = mirrors.slice();
+  // Try candidates in random order, confirming each live — first UP wins, so a
+  // click usually costs a single probe while staying random across the live set.
+  for (const m of shuffle(pool)) {
+    const r = await probe(m.url, { timeoutMs: 6000 });
+    if (r.state === UP) return { mirror: m, result: r };
+  }
+  // None confirmed healthy — offer the least-bad (degraded) one if any.
+  for (const m of shuffle(mirrors.slice())) {
+    const r = await probe(m.url, { timeoutMs: 6000 });
+    if (r.state === DEGRADED) return { mirror: m, result: r, degraded: true };
+  }
+  return { mirror: null, reason: "all-down" };
+}
+
+function buildDispenserPanel() {
+  const embed = new EmbedBuilder()
+    .setColor(BRAND)
+    .setTitle("🌿 Halcyon Link Dispenser")
+    .setDescription(
+      "Press the button for a **working Halcyon link**, picked live right now — only you can see it.\n\n" +
+        `🎟️ **${DISPENSE_WEEKLY_LIMIT} free links a week** — invite friends or boost the server for more.\n` +
+        "🔁 **Blocked at school?** Press again for a different one.\n" +
+        "✅ Every link is health-checked the moment you ask, so you won't get a dead one.\n" +
+        "🔒 Keep links in the server — don't repost them publicly, or they get blocked faster."
+    );
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("dispense")
+      .setEmoji("🎲")
+      .setLabel("Get a working link")
+      .setStyle(ButtonStyle.Success)
+  );
+  return { embeds: [embed], components: [row] };
+}
+
+// --- dispenser weekly quota -------------------------------------------------
+// Per-member count of free links handed out this week, persisted to disk so it
+// survives bot restarts. Staff / boosters / invite-reward roles bypass it.
+let dispenseCounts = null; // { [userId]: { week: "<Monday ISO date>", count: N } }
+async function loadDispenseCounts() {
+  if (dispenseCounts) return dispenseCounts;
+  try { dispenseCounts = JSON.parse(await readFile(DISPENSE_FILE, "utf8")); }
+  catch { dispenseCounts = {}; }
+  return dispenseCounts;
+}
+async function saveDispenseCounts() {
+  try { await writeFile(DISPENSE_FILE, JSON.stringify(dispenseCounts)); }
+  catch (e) { console.error("[dispense] save failed:", e.message); }
+}
+// Week key = the Monday (UTC) of the current week, so quotas reset Monday 00:00 UTC.
+function weekKey(d = new Date()) {
+  const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7));
+  return t.toISOString().slice(0, 10);
+}
+function nextWeekReset(d = new Date()) {
+  const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7) + 7);
+  return t;
+}
+// Invite-reward role IDs → their weekly limit (resolved from DISPENSE_TIERS names).
+let tierRoleLimits = new Map(); // roleId -> weekly limit
+async function buildTierRoleLimits() {
+  tierRoleLimits = new Map();
+  if (!GUILD_ID) return;
+  try {
+    const guild = await client.guilds.fetch(GUILD_ID);
+    const roles = await guild.roles.fetch();
+    for (const role of roles.values()) {
+      const lim = DISPENSE_TIERS[role.name.trim().toLowerCase()];
+      if (lim) tierRoleLimits.set(role.id, lim);
+    }
+    const ladder = [...tierRoleLimits.values()].sort((a, b) => a - b).join("/") || "none";
+    console.log(
+      `[dispense] base ${DISPENSE_WEEKLY_LIMIT}/wk · booster ${DISPENSE_BOOSTER_LIMIT} · invite tiers ${ladder} · staff ${STAFF_UNLIMITED ? "unlimited" : "base"}`
+    );
+  } catch (e) {
+    console.error("[dispense] couldn't resolve tier roles:", e.message);
+  }
+}
+// This member's weekly link allowance — the HIGHEST of base / booster / any invite
+// tier they hold. Infinity only for staff (admin convenience); never for a tier.
+function limitFor(i) {
+  if (STAFF_UNLIMITED && i.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return Infinity;
+  let lim = DISPENSE_WEEKLY_LIMIT;
+  if (i.member?.premiumSince || i.member?.premiumSinceTimestamp) lim = Math.max(lim, DISPENSE_BOOSTER_LIMIT);
+  for (const [id, n] of tierRoleLimits) if (memberHasRole(i.member, id)) lim = Math.max(lim, n);
+  return lim;
+}
+// Decide whether this member may pull a link now (does NOT consume — we only count
+// a dispense once a link is actually handed out).
+async function dispenseGate(i) {
+  const limit = limitFor(i);
+  const unlimited = limit === Infinity;
+  const counts = await loadDispenseCounts();
+  const wk = weekKey();
+  const rec = counts[i.user.id];
+  const used = rec && rec.week === wk ? rec.count : 0;
+  return {
+    allowed: unlimited || used < limit,
+    unlimited,
+    limit,
+    used,
+    remaining: unlimited ? Infinity : Math.max(0, limit - used),
+    uid: i.user.id,
+    wk,
+    resetAt: nextWeekReset(),
+  };
+}
+async function consumeDispense(gate) {
+  if (gate.unlimited) return;
+  const counts = await loadDispenseCounts();
+  const rec = counts[gate.uid] && counts[gate.uid].week === gate.wk ? counts[gate.uid] : { week: gate.wk, count: 0 };
+  rec.count += 1;
+  counts[gate.uid] = rec;
+  await saveDispenseCounts();
+}
+
+// Build the private reply for one served link. `remaining` = free links left this
+// week after this one (null for unlimited members). The "Another" button is hidden
+// once the member is out, so a click only ever produces either a link or the quota
+// notice, never a dead-end.
+function buildDispenseReplyPayload(pick, remaining, limit) {
+  const m = pick.mirror;
+  const beats =
+    Array.isArray(m.filters) && m.filters.length ? `\n↳ beats: **${m.filters.join(", ")}**` : "";
+  const warn = pick.degraded ? "\n⚠️ A little slow right now, but it should still work." : "";
+  const unlimited = remaining === Infinity;
+  const quota = unlimited
+    ? "✨ _Unlimited (staff)._"
+    : remaining > 0
+      ? `_${remaining} of ${limit} links left this week. Blocked? Tap **Another**._`
+      : "_That was your last link this week — resets Monday. 📈 Invite friends to raise your weekly limit._";
+  const embed = new EmbedBuilder()
+    .setColor(BRAND)
+    .setTitle("🌿 Here's your link")
+    .setDescription(`${m.url}${beats}${warn}\n\nOpen it, then paste what you want into the address bar.\n${quota}`);
+  const components = [];
+  if (unlimited || remaining > 0) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId("dispense")
+          .setEmoji("🔁")
+          .setLabel("Another")
+          .setStyle(ButtonStyle.Secondary)
+      )
+    );
+  }
+  return { embeds: [embed], components };
+}
+
 client.on("interactionCreate", async (i) => {
   try {
     if (i.isButton() && i.customId === "halcyon_check") {
@@ -1080,6 +1293,38 @@ client.on("interactionCreate", async (i) => {
       const page = parseInt(pageStr, 10) || 0;
       const mirrors = await fetchMirrors();
       return i.update(buildLinksPage(mirrors, page, q));
+    }
+    if (i.isButton() && i.customId === "dispense") {
+      await i.deferReply({ flags: MessageFlags.Ephemeral });
+      const gate = await dispenseGate(i);
+      if (!gate.allowed) {
+        const reset = Math.floor(gate.resetAt.getTime() / 1000);
+        return i.editReply({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(BRAND)
+              .setTitle("🚦 Out of links this week")
+              .setDescription(
+                `You've used all **${gate.limit}** of your links this week — they reset <t:${reset}:R>.\n\n` +
+                  "📈 **Want more each week?** Invite friends to climb the reward tiers " +
+                  "(**Recruiter → Connector → Ambassador** — more invites, more weekly links), " +
+                  "or 🚀 **boost the server** for a bump."
+              ),
+          ],
+        });
+      }
+      const pick = await pickLiveMirror([]);
+      if (!pick.mirror) {
+        // Nothing served → don't spend a weekly link on a miss.
+        return i.editReply(
+          pick.reason === "none"
+            ? "_No links are set up yet — check back soon._"
+            : "😕 Every link looks down right now. Give it a minute and try again — this won't count against your weekly links."
+        );
+      }
+      await consumeDispense(gate);
+      const remaining = gate.unlimited ? Infinity : Math.max(0, gate.remaining - 1);
+      return i.editReply(buildDispenseReplyPayload(pick, remaining, gate.limit));
     }
     if (i.isModalSubmit() && i.customId === "halcyon_check_modal") {
       return handleCheckSubmit(i);
@@ -1126,6 +1371,14 @@ client.on("interactionCreate", async (i) => {
       await handleCheck(i);
     } else if (i.commandName === "byod") {
       if (i.options.getSubcommand() === "add") await handleByodAdd(i);
+    } else if (i.commandName === "dispenser") {
+      // Post the persistent public panel (everyone sees the button), then confirm
+      // privately to the staff member who ran it.
+      await i.channel.send(buildDispenserPanel());
+      await i.reply({
+        content: "✅ Dispenser panel posted in this channel. Members tap the button to get a live link.",
+        flags: MessageFlags.Ephemeral,
+      });
     } else if (i.commandName === "addlink") {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       const url = i.options.getString("url").trim();
