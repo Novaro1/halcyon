@@ -17,7 +17,7 @@
 //   MONITOR_CONFIRM        polls a new state must hold before alerting (default 2)
 //   STATUS_ALERT_ROLE_ID   optional role to @mention on an outage (never on recovery)
 import { probe, StatusMonitor, formatAlert, UP } from "../bot/health.js";
-import { probeGameSources } from "./games-check.mjs";
+import { probeGameSources, probeCatalogs } from "./games-check.mjs";
 
 const WEBHOOK = process.env.HALCYON_ALERT_WEBHOOK || "";
 const BACKEND = (process.env.HALCYON_BACKEND || "").replace(/\/+$/, "");
@@ -52,6 +52,10 @@ const monitor = new StatusMonitor({ confirmThreshold: CONFIRM });
 // never alerts. Default 4 polls (~20m at a 5m interval).
 const GAMES_CONFIRM = Math.max(1, Number(process.env.MONITOR_GAMES_CONFIRM || 4));
 const gamesMonitor = new StatusMonitor({ confirmThreshold: GAMES_CONFIRM });
+// Per-front catalog check (does each mirror actually serve games.json?). This is
+// a real member-facing outage when it fails, not an upstream wobble, so it uses
+// the same (shorter) confirm threshold as the mirror checks.
+const catalogMonitor = new StatusMonitor({ confirmThreshold: CONFIRM });
 const BACKEND_URL = BACKEND ? BACKEND + "/" : "";
 const hostLabel = (u) => {
   try {
@@ -93,12 +97,21 @@ async function cycle() {
     console.error("[monitor] nothing to check (no backend + no mirrors)");
     return;
   }
-  // Mirror/backend probes + (optionally) the shared game upstreams, in parallel.
-  const [results, gameResults] = await Promise.all([
+  // Public mirror fronts only (never the backend) for the per-front catalog check,
+  // so an alert line can't leak the unadvertised backend hostname.
+  const frontTargets = targets.filter((u) => u !== BACKEND_URL);
+  // Mirror/backend probes + (optionally) the shared game upstreams + the per-front
+  // games.json catalog check, in parallel.
+  const [results, gameResults, catalogResults] = await Promise.all([
     Promise.all(targets.map((u) => probe(u))),
     GAMES_ON ? probeGameSources() : Promise.resolve([]),
+    GAMES_ON ? probeCatalogs(frontTargets) : Promise.resolve([]),
   ]);
-  const transitions = [...monitor.update(results), ...gamesMonitor.update(gameResults)];
+  const transitions = [
+    ...monitor.update(results),
+    ...gamesMonitor.update(gameResults),
+    ...catalogMonitor.update(catalogResults),
+  ];
   for (const t of transitions) {
     // NB: never put the backend's hostname in the alert — #status-alerts is member-
     // visible and api.studybuddy.website is the unadvertised tunnel chokepoint.
@@ -112,9 +125,10 @@ async function cycle() {
   }
   const up = results.filter((r) => r.state === UP).length;
   const gUp = gameResults.filter((r) => r.state === UP).length;
+  const cUp = catalogResults.filter((r) => r.state === UP).length;
   console.log(
     `${new Date().toISOString()} checked ${results.length}, ${up} up` +
-      (GAMES_ON ? ` · game-sources ${gUp}/${gameResults.length} up` : "")
+      (GAMES_ON ? ` · game-sources ${gUp}/${gameResults.length} up · catalogs ${cUp}/${catalogResults.length} up` : "")
   );
 }
 
