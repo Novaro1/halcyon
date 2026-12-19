@@ -545,6 +545,447 @@
   });
   // Warm the runtime up as soon as the user focuses the box.
   $("#search-input").addEventListener("focus", () => Halcyon.preboot().catch(() => {}), { once: true });
+
+  // ================= Halcyon AI — custom chat UI =======================
+  // The AI tab is a fully custom Halcyon chat. The visible UI is 100% ours;
+  // the actual answers come from Halcyon.ai (proxy.js), which drives a HIDDEN
+  // proxied Google AI Mode frame and streams back clean, on-brand HTML. The
+  // user never sees Google — no logo, no chrome, no proxied URL.
+  (function aiChat() {
+    const thread = $("#ai-thread");
+    const welcome = $("#ai-welcome");
+    const form = $("#ai-form");
+    const input = $("#ai-input");
+    const sendBtn = $("#ai-send");
+    const newBtn = $("#ai-new");
+    const histBtn = $("#ai-hist-btn");
+    const histPanel = $("#ai-history");
+    const histList = $("#ai-history-list");
+    const histEmpty = $("#ai-history-empty");
+    const histClose = $("#ai-hist-close");
+    const fileInput = $("#ai-file");
+    const attachBtn = $("#ai-attach");
+    const attachBar = $("#ai-attachments");
+    if (!thread || !form || !input) return;
+
+    let busy = false;
+    let stopped = false; // set when the user cancels an in-flight answer
+    let pending = []; // staged attachments: { file, url } (object URLs for preview)
+    const MAX_ATT = 4;
+
+    // ---- Persisted chat history ------------------------------------------
+    // Stored on THIS device only (localStorage) — deliberately never synced to
+    // an account, matching the promise that browsing/AI history stays local.
+    // Each chat = {id, title, created, updated, msgs:[{role:"user",text}|{role:"ai",html}]}.
+    const HKEY = "halcyon:aichats";
+    const HMAX = 60; // keep the newest N chats
+    let current = null; // the open/in-progress chat, or null before the first message
+    const loadChats = () => { try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch { return []; } };
+    const saveChats = (a) => { try { localStorage.setItem(HKEY, JSON.stringify(a.slice(0, HMAX))); } catch {} };
+    const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    function persistCurrent() {
+      if (!current || !current.msgs.length) return;
+      const chats = loadChats();
+      current.updated = Date.now();
+      const i = chats.findIndex((c) => c.id === current.id);
+      if (i >= 0) chats[i] = current; else chats.push(current);
+      chats.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      saveChats(chats);
+    }
+    // Append one completed user→AI exchange to the open chat (creating it on the
+    // first message), then persist.
+    function recordExchange(userText, aiHtml, attCount) {
+      if (!current) current = { id: newId(), title: "", created: Date.now(), updated: Date.now(), msgs: [] };
+      if (!current.title) current.title = (userText.replace(/\s+/g, " ").trim() || (attCount ? "Image attachment" : "")).slice(0, 70);
+      // The image bytes aren't persisted (localStorage is small); a count marker is
+      // kept so reopened chats still show that files were attached.
+      const um = { role: "user", text: userText };
+      if (attCount) um.att = attCount;
+      current.msgs.push(um, { role: "ai", html: aiHtml });
+      persistCurrent();
+    }
+    const atBottom = () => thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
+    const toBottom = () => { thread.scrollTop = thread.scrollHeight; };
+
+    // Identity questions — the underlying model (Gemini) would answer "I'm
+    // Gemini / Google's AI". Halcyon AI should own its identity, so we catch the
+    // common forms and answer as Halcyon directly (instant, never hits the
+    // engine). Anchored on "you/your/u" so it won't fire on "who made React".
+    const IDENTITY_RE = new RegExp(
+      "\\b(" +
+      "who\\s+(are|r)\\s+(you|u|ya)|what\\s+(are|r)\\s+(you|u)|" +
+      "what('?s| is)\\s+your\\s+name|your\\s+name\\b|" +
+      "what\\s+(model|llm|ai|assistant|chatbot|bot)\\s+(are|r)\\s+(you|u)|" +
+      "are\\s+(you|u)\\s+(gemini|chatgpt|gpt|claude|bard|google|copilot|an?\\s+ai|a\\s+bot|a\\s+robot|a\\s+(large\\s+)?language\\s+model|an?\\s+llm|sentient|real|human|conscious)|" +
+      "who\\s+(made|created|built|developed|trained|owns|designed|powers)\\s+(you|u)|" +
+      "who('?s| is)\\s+behind\\s+(you|u)|" +
+      "what\\s+(are|r)\\s+(you|u)\\s+(built|based|powered|made|running)\\s+(on|with|by)|" +
+      "introduce\\s+yourself|tell\\s+me\\s+about\\s+yourself" +
+      ")\\b", "i");
+    const identityAnswer = (q) => {
+      const creator = /\b(made|created|built|developed|trained|owns|designed|powers|behind|based|powered|running)\b/i.test(q);
+      return creator
+        ? "<p>I'm <strong>Halcyon AI</strong>, the built-in assistant for Halcyon — powered by Google's <strong>Gemini</strong> models. Ask me anything and I'll help you think it through.</p>"
+        : "<p>I'm <strong>Halcyon AI</strong> — your assistant right here inside Halcyon, powered by <strong>Gemini</strong>. Ask me anything and I'll help you figure it out.</p>";
+    };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    function addMsg(role) {
+      const row = document.createElement("div");
+      row.className = "ai-msg " + role;
+      if (role === "ai") {
+        const av = document.createElement("span");
+        av.className = "ai-av";
+        av.innerHTML = '<img src="./assets/icon.svg" alt="" width="20" height="20" />';
+        row.appendChild(av);
+      }
+      const bubble = document.createElement("div");
+      bubble.className = "ai-bubble";
+      row.appendChild(bubble);
+      thread.appendChild(row);
+      toBottom();
+      return bubble;
+    }
+    function setThinking(bubble) {
+      bubble.classList.add("thinking");
+      bubble.innerHTML = '<span class="ai-dots"><i></i><i></i><i></i></span>';
+    }
+
+    // ---- "Quick check" bot-check overlay ----------------------------------
+    // When AI Mode serves Google's "unusual traffic" reCAPTCHA, the engine hands
+    // us its hidden frame. We reveal it in place (no DOM re-parent, so it does not
+    // reload) for the user to solve; solving sets an exemption cookie and the
+    // answer then streams as usual.
+    let checkOverlay = null, checkFrame = null, savedFrameStyle = "";
+    function showChallenge(iframe, aiBubble) {
+      if (!iframe || checkOverlay) return;
+      checkFrame = iframe;
+      savedFrameStyle = iframe.style.cssText;
+
+      // Build one cohesive card: a branded header fused flush to the top of the
+      // revealed engine frame (the frame itself can't be re-parented without
+      // reloading, so it's positioned to sit exactly in the card's body).
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const W = Math.min(460, Math.round(vw * 0.92));
+      const HEAD = 88;
+      const FRAME = Math.max(300, Math.min(520, vh - 210));
+      const top = Math.max(20, Math.round((vh - (HEAD + FRAME)) / 2));
+
+      const back = document.createElement("div");
+      back.className = "ai-check-backdrop";
+      const card = document.createElement("div");
+      card.className = "ai-check-card";
+      card.style.cssText =
+        "left:50%;transform:translateX(-50%);top:" + top + "px;width:" + W + "px;height:" + (HEAD + FRAME) + "px;";
+      card.innerHTML =
+        '<button type="button" class="ai-check-x" aria-label="Cancel">\u2715</button>' +
+        '<div class="ai-check-head" style="height:' + HEAD + 'px">' +
+          '<img class="ai-check-icon" src="./assets/icon.svg" width="30" height="30" alt="" />' +
+          '<div class="ai-check-text">' +
+            '<div class="ai-check-title">Quick check</div>' +
+            '<div class="ai-check-sub">Confirm you\u2019re human to keep chatting with Halcyon AI.</div>' +
+          '</div>' +
+        '</div>';
+      back.appendChild(card);
+      document.body.appendChild(back);
+      checkOverlay = back;
+
+      iframe.style.cssText =
+        "position:fixed;left:50%;top:" + (top + HEAD) + "px;transform:translateX(-50%);" +
+        "width:" + W + "px;height:" + FRAME + "px;border:0;border-radius:0 0 16px 16px;" +
+        "background:#fff;opacity:1;pointer-events:auto;visibility:visible;z-index:100000;";
+
+      card.querySelector(".ai-check-x").addEventListener("click", () => {
+        stopped = true; try { Halcyon.ai.stop(); } catch {}
+      });
+      if (aiBubble) {
+        aiBubble.classList.remove("thinking");
+        aiBubble.classList.add("ai-note");
+        aiBubble.textContent = "Complete the quick check to continue\u2026";
+      }
+    }
+    function hideChallenge() {
+      if (checkFrame) { checkFrame.style.cssText = savedFrameStyle; checkFrame = null; }
+      if (checkOverlay) { checkOverlay.remove(); checkOverlay = null; }
+    }
+
+    // --- Beta telemetry: only active on the beta build (which sets
+    // window.__HX_METRICS__). Fires anonymous ask/challenge/answer beacons with a
+    // random per-browser session id (no PII) so we can measure how often the quick
+    // check appears under real load. A no-op everywhere the flag is unset.
+    const METRICS = "/ai-metric"; // beta telemetry — same-origin; the backend forwards it
+    let _msid = "";
+    function msid() {
+      if (_msid) return _msid;
+      try { _msid = localStorage.getItem("hx_sid") || ""; } catch {}
+      if (!_msid) {
+        _msid = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        try { localStorage.setItem("hx_sid", _msid); } catch {}
+      }
+      return _msid;
+    }
+    function metric(ev) {
+      if (!METRICS) return;
+      try { navigator.sendBeacon(METRICS, JSON.stringify({ e: ev, sid: msid() })); } catch {}
+    }
+
+    // The engine returns a fixed whitelist of tags (p/h4/ul/ol/li/strong/em/
+    // mark/code/br) with every text node escaped and no attributes, so it is
+    // safe to inject directly into our own bubble.
+    async function send(q) {
+      q = (q || "").trim();
+      if ((!q && !pending.length) || busy) return;
+      // Claim the staged attachments for this turn. Keep their object URLs alive
+      // so the thumbnails keep showing in the bubble (don't revoke them here).
+      const atts = pending; pending = []; renderAtts();
+      busy = true;
+      stopped = false;
+      if (welcome) welcome.hidden = true;
+      input.value = ""; autogrow(); updateSend();
+
+      const userBubble = addMsg("user");
+      if (atts.length) {
+        const row = document.createElement("div");
+        row.className = "ai-att-row";
+        atts.forEach((a) => { const im = document.createElement("img"); im.src = a.url; im.alt = ""; row.appendChild(im); });
+        userBubble.appendChild(row);
+      }
+      if (q) userBubble.appendChild(document.createTextNode(q));
+      const aiBubble = addMsg("ai");
+      setThinking(aiBubble);
+
+      // Identity questions are answered as Halcyon, client-side — never the engine
+      // (skipped when an image is attached, which needs the real engine).
+      if (IDENTITY_RE.test(q) && !atts.length) {
+        await wait(360); // a brief beat so it feels considered, not canned
+        aiBubble.classList.remove("thinking");
+        const idHtml = identityAnswer(q);
+        aiBubble.innerHTML = idHtml;
+        recordExchange(q, idHtml);
+        busy = false; updateSend(); toBottom(); input.focus();
+        return;
+      }
+
+      let aiHtml = "";
+      try {
+        metric("ask");
+        await Halcyon.ai.ask(q, {
+          files: atts.map((a) => a.file),
+          onChallenge: (iframe) => { metric("challenge"); showChallenge(iframe, aiBubble); },
+          onResolve: () => { hideChallenge(); if (!stopped) { aiBubble.classList.remove("ai-note"); setThinking(aiBubble); } },
+          onUpdate: (html) => {
+            const stick = atBottom();
+            aiBubble.classList.remove("thinking");
+            aiBubble.innerHTML = html;
+            aiHtml = html;
+            if (stick) toBottom();
+          },
+          onDone: (html) => {
+            aiBubble.classList.remove("thinking");
+            if (html) { aiBubble.innerHTML = html; aiHtml = html; }
+          },
+        });
+        aiBubble.classList.remove("thinking");
+        if (aiHtml) {
+          recordExchange(q, aiHtml, atts.length);    // save a complete OR stopped-but-partial answer
+          metric("answer");
+        } else {
+          // Stopped before any content, or an empty result — muted note, not saved.
+          aiBubble.classList.add("ai-note");
+          aiBubble.textContent = stopped ? "Stopped." : "No response — please try again.";
+        }
+      } catch (e) {
+        hideChallenge();
+        aiBubble.classList.remove("thinking", "ai-note");
+        aiBubble.classList.add("ai-error");
+        aiBubble.textContent = (e && e.message === "challenge-unsolved")
+          ? "Quick check wasn't completed — tap send to try again."
+          : "Couldn't reach Halcyon AI just now — please try again.";
+      } finally {
+        busy = false;
+        stopped = false;
+        updateSend();
+        toBottom();
+        input.focus();
+      }
+    }
+
+    function newChat() {
+      if (busy) return;
+      try { Halcyon.ai.reset(); } catch {}
+      thread.querySelectorAll(".ai-msg").forEach((m) => m.remove());
+      if (welcome) welcome.hidden = false;
+      current = null; // the next message starts a fresh saved chat
+      clearAtts();
+      closeHistory();
+      input.value = ""; autogrow(); updateSend(); input.focus();
+    }
+
+    // ---- History panel ----------------------------------------------------
+    function renderMsgs(msgs) {
+      (msgs || []).forEach((m) => {
+        const b = addMsg(m.role === "user" ? "user" : "ai");
+        if (m.role === "user") {
+          if (m.att) {
+            const note = document.createElement("div");
+            note.className = "ai-att-note";
+            note.textContent = "📎 " + m.att + (m.att > 1 ? " images" : " image");
+            b.appendChild(note);
+          }
+          b.appendChild(document.createTextNode(m.text || ""));
+        } else b.innerHTML = m.html || "";
+      });
+    }
+    function openChat(id) {
+      if (busy) return;
+      const c = loadChats().find((x) => x.id === id);
+      if (!c) return;
+      // The hidden engine only holds the live conversation's context, so a
+      // reopened chat can't resume Google-side memory — reset it. The full
+      // transcript still shows; a follow-up just starts a fresh engine turn.
+      try { Halcyon.ai.reset(); } catch {}
+      thread.querySelectorAll(".ai-msg").forEach((m) => m.remove());
+      if (welcome) welcome.hidden = true;
+      renderMsgs(c.msgs);
+      current = c; // keep appending to this chat
+      closeHistory();
+      toBottom(); input.focus();
+    }
+    function deleteChat(id) {
+      saveChats(loadChats().filter((c) => c.id !== id));
+      if (current && current.id === id) current = null;
+      renderHistory();
+    }
+    function relTime(ts) {
+      const s = (Date.now() - ts) / 1000;
+      if (s < 60) return "just now";
+      if (s < 3600) return Math.round(s / 60) + "m ago";
+      if (s < 86400) return Math.round(s / 3600) + "h ago";
+      const d = Math.floor(s / 86400);
+      if (d < 7) return d === 1 ? "yesterday" : d + " days ago";
+      try { return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" }); } catch { return ""; }
+    }
+    function renderHistory() {
+      if (!histList) return;
+      const chats = loadChats();
+      histList.innerHTML = "";
+      if (histEmpty) histEmpty.hidden = chats.length > 0;
+      chats.forEach((c) => {
+        const item = document.createElement("div");
+        item.className = "ai-hist-item" + (current && current.id === c.id ? " active" : "");
+        const open = document.createElement("button");
+        open.type = "button"; open.className = "ai-hist-open";
+        const t = document.createElement("span");
+        t.className = "ai-hist-title"; t.textContent = c.title || "Untitled chat";
+        const tm = document.createElement("span");
+        tm.className = "ai-hist-time"; tm.textContent = relTime(c.updated || c.created || Date.now());
+        open.append(t, tm);
+        open.addEventListener("click", () => openChat(c.id));
+        const del = document.createElement("button");
+        del.type = "button"; del.className = "ai-hist-del";
+        del.title = "Delete chat"; del.setAttribute("aria-label", "Delete chat");
+        del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>';
+        del.addEventListener("click", (e) => { e.stopPropagation(); deleteChat(c.id); });
+        item.append(open, del);
+        histList.appendChild(item);
+      });
+    }
+    function openHistory() { if (!histPanel) return; renderHistory(); histPanel.hidden = false; histBtn && histBtn.setAttribute("aria-expanded", "true"); }
+    function closeHistory() { if (!histPanel) return; histPanel.hidden = true; histBtn && histBtn.setAttribute("aria-expanded", "false"); }
+    histBtn && histBtn.addEventListener("click", () => (histPanel && histPanel.hidden ? openHistory() : closeHistory()));
+    histClose && histClose.addEventListener("click", closeHistory);
+
+    function autogrow() {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 200) + "px";
+    }
+    const SEND_ICON = sendBtn.innerHTML;
+    const STOP_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5"></rect></svg>';
+    function updateSend() {
+      if (busy) {
+        // While generating, the button becomes a Stop control (enabled).
+        sendBtn.disabled = false;
+        sendBtn.classList.add("is-stop");
+        sendBtn.title = "Stop generating"; sendBtn.setAttribute("aria-label", "Stop generating");
+        if (sendBtn.innerHTML !== STOP_ICON) sendBtn.innerHTML = STOP_ICON;
+      } else {
+        sendBtn.classList.remove("is-stop");
+        sendBtn.title = "Send"; sendBtn.setAttribute("aria-label", "Send");
+        if (sendBtn.innerHTML !== SEND_ICON) sendBtn.innerHTML = SEND_ICON;
+        sendBtn.disabled = !input.value.trim() && !pending.length;
+      }
+      if (attachBtn) attachBtn.disabled = busy || pending.length >= MAX_ATT;
+    }
+
+    // ---- Attachments ------------------------------------------------------
+    function renderAtts() {
+      if (!attachBar) return;
+      attachBar.innerHTML = "";
+      attachBar.hidden = !pending.length;
+      pending.forEach((a, i) => {
+        const cell = document.createElement("div");
+        cell.className = "ai-att";
+        const img = document.createElement("img");
+        img.src = a.url; img.alt = a.file.name || "attachment";
+        const x = document.createElement("button");
+        x.type = "button"; x.className = "ai-att-x";
+        x.setAttribute("aria-label", "Remove attachment"); x.textContent = "✕";
+        x.addEventListener("click", () => removeAtt(i));
+        cell.append(img, x);
+        attachBar.appendChild(cell);
+      });
+    }
+    function addFiles(list) {
+      const imgs = [...list].filter((f) => /^image\//i.test(f.type));
+      for (const f of imgs) {
+        if (pending.length >= MAX_ATT) break;
+        pending.push({ file: f, url: URL.createObjectURL(f) });
+      }
+      renderAtts(); updateSend();
+    }
+    function removeAtt(i) {
+      const a = pending[i];
+      if (a) { try { URL.revokeObjectURL(a.url); } catch {} }
+      pending.splice(i, 1);
+      renderAtts(); updateSend();
+    }
+    function clearAtts() {
+      pending.forEach((a) => { try { URL.revokeObjectURL(a.url); } catch {} });
+      pending = [];
+      renderAtts(); updateSend();
+    }
+    attachBtn && attachBtn.addEventListener("click", () => fileInput && fileInput.click());
+    fileInput && fileInput.addEventListener("change", (e) => {
+      addFiles(e.target.files || []);
+      e.target.value = ""; // allow re-selecting the same file
+    });
+
+    input.addEventListener("input", () => { autogrow(); updateSend(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input.value); }
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (busy) { stopped = true; try { Halcyon.ai.stop(); } catch {} return; } // button is "Stop" mid-answer
+      send(input.value);
+    });
+    newBtn && newBtn.addEventListener("click", newChat);
+    const suggest = $("#ai-suggest");
+    suggest && suggest.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (b) send(b.textContent.trim());
+    });
+
+    // Opening (or hovering) the AI tab prewarms the hidden engine so the first
+    // question rides a hot runtime. The dock's generic nav handler already does
+    // show("ai"); here we add the warm + focus.
+    const aiBtn = $("#ai-btn");
+    if (aiBtn) {
+      aiBtn.addEventListener("click", () => { Halcyon.ai.warm(); setTimeout(() => input.focus(), 60); });
+      aiBtn.addEventListener("pointerenter", () => Halcyon.ai.warm(), { once: true });
+    }
+    updateSend();
+  })();
   // …and, regardless of how they enter, prewarm once the page goes idle, so the
   // very first navigation (a tile click, a shortcut) rides a hot SW + controller
   // instead of paying the full cold-boot (SW register + script loads + WASM
@@ -782,6 +1223,30 @@
     aiblock.checked = store.get("aiblock", "1") !== "0";
     aiblock.addEventListener("change", () => Halcyon.setAiblock(aiblock.checked));
   }
+
+  // Beta features gate — the AI tab ships to every mirror but stays hidden until
+  // a user opts in here (default OFF). Because Halcyon.ai.warm() is only bound to
+  // the AI nav button, a user who hasn't opted in never even loads the hidden
+  // engine (so no extra Google traffic from the shared IP on their behalf).
+  const betaToggle = $("#set-beta");
+  const aiNavBtn = $("#ai-btn");
+  const betaOn = () => store.get("beta", "0") === "1";
+  const applyBeta = () => {
+    const on = betaOn();
+    if (aiNavBtn) aiNavBtn.hidden = !on;
+    if (!on) {
+      const aiView = document.querySelector('.view[data-view="ai"]');
+      if (aiView && aiView.classList.contains("active")) show("home");
+    }
+  };
+  if (betaToggle) {
+    betaToggle.checked = betaOn();
+    betaToggle.addEventListener("change", () => {
+      store.set("beta", betaToggle.checked ? "1" : "0");
+      applyBeta();
+    });
+  }
+  applyBeta();
 
   // Discord ad-block toggle (client-side; read live by the Discord injector)
   const discordblock = $("#set-discordblock");

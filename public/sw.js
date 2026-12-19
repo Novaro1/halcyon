@@ -165,9 +165,15 @@ function ensureAiBlocklist() {
 }
 ensureBlocklist();
 ensureAllowlist();
-self.addEventListener("install", (e) =>
-  e.waitUntil(Promise.all([ensureBlocklist(), ensureAllowlist()]))
-);
+self.addEventListener("install", (e) => {
+  // Take over as soon as a new build is deployed instead of waiting for every
+  // tab of this scope to close — paired with clients.claim() + the page's
+  // controllerchange reload, this stops a stale SW (old renamed bundle paths)
+  // from silently wedging the proxy after a redeploy.
+  self.skipWaiting();
+  e.waitUntil(Promise.all([ensureBlocklist(), ensureAllowlist()]));
+});
+self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 function hostInSet(h, set) {
   if (!h || set.size === 0) return false;
