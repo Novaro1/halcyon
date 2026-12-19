@@ -833,6 +833,29 @@ const server = http.createServer(async (req, res) => {
       return res.end("Too many requests — slow down.");
     }
 
+    // ---- Beta telemetry. The AI tab beacons ask/challenge/answer here (same-
+    // origin, so it rides whatever mirror the user is on and is never a new host
+    // for a school filter to see). We forward it server-side to the off-box KV
+    // collector; the browser/network never talks to the collector directly.
+    // Fire-and-forget, body-capped, failures swallowed. Anonymous (random sid).
+    if (path === "/ai-metric" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => { body += c; if (body.length > 2048) body = body.slice(0, 2048); });
+      req.on("end", () => {
+        try {
+          fetch("https://hx-ai-beta.clarity-hq.workers.dev/ai-metric", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body,
+          }).catch(() => {});
+        } catch {}
+        res.writeHead(204);
+        res.end();
+      });
+      req.on("error", () => { try { res.writeHead(204); res.end(); } catch {} });
+      return;
+    }
+
     // ---- Accounts & profiles. Reachable without the proxy gate (logging in
     // syncs your data; it doesn't authorize the tunnel). Does its own
     // rate-limiting + CORS so cross-origin mirror fronts can use it. ----

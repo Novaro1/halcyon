@@ -51,6 +51,10 @@
             <svg viewBox="0 0 24 24"><path d="M17 6H7a6 6 0 0 0 0 12 3 3 0 0 0 2.6-1.5l.9-1.5h3l.9 1.5A3 3 0 0 0 17 18a6 6 0 0 0 0-12zM8 9a1 1 0 0 1 1 1v1h1a1 1 0 1 1 0 2H9v1a1 1 0 1 1-2 0v-1H6a1 1 0 1 1 0-2h1v-1a1 1 0 0 1 1-1zm7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm2 3a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg>
             <span class="tip">Games</span>
           </button>
+          <button class="nav-btn nav-ai" id="ai-btn" data-nav="ai" title="AI" hidden>
+            <svg viewBox="0 0 24 24"><path d="M11 2l1.6 4.4L17 8l-4.4 1.6L11 14l-1.6-4.4L5 8l4.4-1.6L11 2zm7 9l.9 2.4L21 14l-2.1.9L18 17l-.9-2.1L15 14l2.1-.6L18 11z"/></svg>
+            <span class="tip">AI</span>
+          </button>
           <button class="nav-btn" data-nav="history" title="History">
             <svg viewBox="0 0 24 24"><path d="M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>
             <span class="tip">History</span>
@@ -165,6 +169,23 @@
             <p>These live in this browser. Sign in and your settings &amp; bookmarks sync to your account — your history always stays on this device.</p>
           </header>
           <div class="settings">
+            <div class="set-card set-beta-card">
+              <label class="field toggle-field">
+                <div>
+                  <span class="field-label">✦ Beta features</span>
+                  <span class="field-hint">
+                    Turn on experimental features still in testing. Right now that's
+                    <strong>Halcyon AI</strong> — a built-in assistant. Off by
+                    default, and expect the occasional rough edge.
+                  </span>
+                </div>
+                <span class="switch">
+                  <input id="set-beta" type="checkbox" />
+                  <span class="track"></span>
+                </span>
+              </label>
+            </div>
+
             <div class="set-card">
               <label class="field">
                 <span class="field-label">Search engine</span>
@@ -349,6 +370,64 @@
           </div>
           <div class="history-list" id="history-list"></div>
           <p class="history-empty" id="history-empty" hidden>No history yet.</p>
+        </section>
+
+        <!-- HALCYON AI — a fully custom chat. The visible UI is 100% ours;
+             answers come from Halcyon.ai (proxy.js), which drives a HIDDEN
+             proxied Google AI Mode frame and streams back clean, on-brand HTML.
+             The user never sees Google — no logo, no chrome, no proxied URL. -->
+        <section class="view ai-chat" data-view="ai">
+          <header class="ai-head">
+            <span class="ai-head-brand">
+              <img class="ai-head-mark" src="./assets/icon.svg" alt="" width="26" height="26" />
+              <span class="ai-head-name">Halcyon AI</span>
+            </span>
+            <div class="ai-head-actions">
+              <button class="ai-new" id="ai-hist-btn" type="button" title="Previous chats" aria-expanded="false">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span>History</span>
+              </button>
+              <button class="ai-new" id="ai-new" type="button" title="Start a new chat">
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                <span>New chat</span>
+              </button>
+            </div>
+          </header>
+          <div class="ai-history" id="ai-history" hidden>
+            <div class="ai-history-bar">
+              <span class="ai-history-title">Previous chats</span>
+              <button class="ai-history-close" id="ai-hist-close" type="button" title="Close" aria-label="Close history">
+                <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+            <div class="ai-history-list" id="ai-history-list"></div>
+            <p class="ai-history-empty" id="ai-history-empty" hidden>No previous chats yet — your conversations will appear here.</p>
+          </div>
+          <div class="ai-thread" id="ai-thread">
+            <div class="ai-welcome" id="ai-welcome">
+              <span class="ai-welcome-orb"><span class="orb"></span></span>
+              <h2>Ask Halcyon AI</h2>
+              <p>A calm place to think out loud — ask anything, then follow up freely.</p>
+              <div class="ai-suggest" id="ai-suggest">
+                <button type="button">Explain the Monty Hall problem simply</button>
+                <button type="button">Ideas for a 10-minute study break</button>
+                <button type="button">Summarize how photosynthesis works</button>
+                <button type="button">Give me a sci-fi writing prompt</button>
+              </div>
+            </div>
+          </div>
+          <div class="ai-attachments" id="ai-attachments" hidden></div>
+          <form class="ai-composer" id="ai-form">
+            <input type="file" id="ai-file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/heic,image/heif" multiple hidden />
+            <button class="ai-attach" id="ai-attach" type="button" title="Attach images" aria-label="Attach images">
+              <svg viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a5 5 0 0 1-7.07-7.07l9.19-9.19a3 3 0 0 1 4.24 4.24l-9.2 9.19a1 1 0 0 1-1.41-1.41l8.49-8.49"/></svg>
+            </button>
+            <textarea id="ai-input" rows="1" placeholder="Ask Halcyon AI…" autocomplete="off" spellcheck="false"></textarea>
+            <button class="ai-send" id="ai-send" type="submit" title="Send" disabled>
+              <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </button>
+          </form>
+          <p class="ai-foot">Halcyon AI can make mistakes — double-check anything important.</p>
         </section>
 
         <!-- PROXY VIEW -->
