@@ -8,7 +8,7 @@
         "headers": [{ "key": "Content-Type", "value": "application/wasm" }]
       },
       {
-        "source": "/sw.js",
+        "source": "/ka2c65z1.js",
         "headers": [{ "key": "Service-Worker-Allowed", "value": "/" }]
       }
     ]
