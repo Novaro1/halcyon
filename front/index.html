@@ -8,6 +8,9 @@
     <script>
       window.HALCYON_BACKEND = "__HALCYON_BACKEND__"; // tunnel + PoW origin
       window.HALCYON_BASE = "__HALCYON_BASE__"; // "" at an origin root, "/<bucket>" on a sub-path host
+      // AI engine: "scrape" (hidden proxied Google AI Mode) or "llm" (server-side
+      // cheap-API fallback via /ai-llm; needs HALCYON_AI_KEY on the backend).
+      window.HALCYON_AI_ENGINE = "scrape";
     </script>
     <!-- Reachability beacon: if this real Halcyon shell is loaded inside a frame
          (e.g. studybuddy.website's "open a working link" prober), announce it so the

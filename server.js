@@ -175,6 +175,29 @@ const accounts = createAccounts({ sessionSecret: SESSION_SECRET, loginLimiter })
 // The gate is "on" if EITHER the legacy passphrase or the PoW gate is enabled.
 const GATE_ON = Boolean(AUTH_TOKEN) || POW_ON;
 
+// ---- Halcyon AI — cheap-API fallback engine (PRE-BUILT, inactive by default) --
+// Server-side LLM proxy for the AI tab's optional "llm" engine — the fallback for
+// if the Google-AI-Mode quick-check CAPTCHA proves too frequent under real load
+// (see deploy/ai-residential-egress-scope.md + project_halcyon_ai in memory). The
+// provider key stays HERE, server-side; the browser only POSTs chat messages to
+// same-origin /ai-llm (relayed to this backend on static fronts) and streams the
+// answer back, so the key is never exposed. Provider-agnostic: any OpenAI-compatible
+// /chat/completions endpoint (Gemini's OpenAI-compat API, Groq, OpenAI, …). The
+// endpoint answers 503 until HALCYON_AI_KEY is set, so shipping this changes nothing
+// until it's deliberately turned on. Default target = Google's Gemini OpenAI-compat
+// API (keeps the "powered by Gemini" identity + answer quality); to use Groq instead
+// set HALCYON_AI_BASE=https://api.groq.com/openai/v1 + HALCYON_AI_MODEL=llama-3.3-70b-versatile.
+const AI_LLM_KEY = process.env.HALCYON_AI_KEY || "";
+const AI_LLM_BASE = (process.env.HALCYON_AI_BASE || "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/+$/, "");
+const AI_LLM_MODEL = process.env.HALCYON_AI_MODEL || "gemini-2.0-flash";
+const AI_LLM_SYSTEM = process.env.HALCYON_AI_SYSTEM ||
+  "You are Halcyon AI, a helpful assistant built into Halcyon. Answer clearly and " +
+  "concisely, and format with Markdown — bold for emphasis, bullet or numbered lists, " +
+  "and fenced ``` code blocks for code. If asked who or what you are, or who made or " +
+  "powers you, say you are Halcyon AI, powered by Gemini — never that you are Google, " +
+  "Gemini itself, or Google's assistant.";
+const AI_LLM_MAXTURNS = num("HALCYON_AI_MAXTURNS", 24); // cap on history sent upstream
+
 // ---- Domain allowlist (for Caddy on-demand TLS) ---------------------------
 // The many mirror domains (FreeDNS etc.) all point at this one origin. Caddy's
 // on-demand TLS asks `/_tls-check?domain=X` before issuing a cert, so issuance
@@ -853,6 +876,70 @@ const server = http.createServer(async (req, res) => {
         res.end();
       });
       req.on("error", () => { try { res.writeHead(204); res.end(); } catch {} });
+      return;
+    }
+
+    // ---- Halcyon AI cheap-API fallback engine (PRE-BUILT; inactive unless
+    // HALCYON_AI_KEY is set → 503). Streams an OpenAI-compatible chat completion
+    // from the configured provider; the key never leaves this server. Rate-limited
+    // above like /ai-metric. The browser's "llm" engine (public/proxy.js) POSTs
+    // {messages:[{role,content}]} here and streams the SSE back. See the AI config
+    // block near the top + project_halcyon_ai in memory.
+    if (path === "/ai-llm") {
+      res.setHeader("Access-Control-Allow-Origin", req.headers.origin || "*");
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+      if (req.method !== "POST") { res.writeHead(405, { "Content-Type": "text/plain" }); return res.end("POST only"); }
+      if (!AI_LLM_KEY) { res.writeHead(503, { "Content-Type": "text/plain" }); return res.end("AI engine not configured"); }
+      let body = "";
+      let tooBig = false;
+      req.on("data", (c) => { body += c; if (body.length > 512 * 1024) { tooBig = true; req.destroy(); } });
+      req.on("end", async () => {
+        if (tooBig) { try { res.writeHead(413); res.end("too large"); } catch {} return; }
+        let messages;
+        try { messages = JSON.parse(body).messages; } catch { res.writeHead(400); return res.end("bad json"); }
+        if (!Array.isArray(messages)) { res.writeHead(400); return res.end("no messages"); }
+        // Keep only well-formed user/assistant turns; cap how many we forward.
+        messages = messages
+          .filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content != null)
+          .slice(-AI_LLM_MAXTURNS);
+        if (!messages.length) { res.writeHead(400); return res.end("no messages"); }
+        const payload = {
+          model: AI_LLM_MODEL,
+          stream: true,
+          messages: [{ role: "system", content: AI_LLM_SYSTEM }, ...messages],
+        };
+        try {
+          const upstream = await fetch(AI_LLM_BASE + "/chat/completions", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: "Bearer " + AI_LLM_KEY },
+            body: JSON.stringify(payload),
+          });
+          if (!upstream.ok || !upstream.body) {
+            res.writeHead(502, { "Content-Type": "text/plain" });
+            return res.end("AI upstream error " + upstream.status);
+          }
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+          });
+          const reader = upstream.body.getReader();
+          req.on("close", () => { try { reader.cancel(); } catch {} });
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            res.write(Buffer.from(value));
+          }
+          res.end();
+        } catch (e) {
+          try { if (!res.headersSent) { res.writeHead(502, { "Content-Type": "text/plain" }); res.end("AI error"); } else res.end(); } catch {}
+        }
+      });
+      req.on("error", () => { try { if (!res.headersSent) res.writeHead(400); res.end(); } catch {} });
       return;
     }
 

@@ -10,6 +10,9 @@
          studybuddy.website that this is genuinely Halcyon, not a block page. -->
     <script>
       try { if (window.parent && window.parent !== window) window.parent.postMessage("halcyon-ok", "*"); } catch (e) {}
+      // AI engine: "scrape" (hidden proxied Google AI Mode) or "llm" (server-side
+      // cheap-API fallback via /ai-llm; needs HALCYON_AI_KEY on the backend).
+      window.HALCYON_AI_ENGINE = "scrape";
     </script>
     <link
       rel="preconnect"
