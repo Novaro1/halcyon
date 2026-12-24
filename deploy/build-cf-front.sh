@@ -67,6 +67,10 @@ RELAY_BODY='const url = new URL(request.url);
       const r = await fetch(BACKEND + p + url.search, init);
       const out = new Headers(r.headers); out.delete("content-encoding");
       return new Response(r.body, { status: r.status, headers: out });
+    }
+    if (p === "/ai-metric" && request.method === "POST") {
+      try { const body = await request.arrayBuffer(); fetch("https://hx-ai-beta.clarity-hq.workers.dev/ai-metric", { method: "POST", headers: { "content-type": "application/json" }, body }).catch(() => {}); } catch {}
+      return new Response(null, { status: 204 });
     }'
 
 HEAD="// Halcyon Cloudflare front — serves the cloaked static front AND relays the PoW
