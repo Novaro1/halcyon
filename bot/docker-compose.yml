@@ -23,6 +23,9 @@ services:
       HALCYON_DOMAINS_FILE: /data/domains.txt
       COMMUNITY_LINKS_CHANNEL_ID: ${COMMUNITY_LINKS_CHANNEL_ID:-}
       BYOD_MAX_PER_DAY: ${BYOD_MAX_PER_DAY:-3}
+      # --- link dispenser panel (auto-refreshed in place on boot) ---
+      DISPENSE_CHANNEL_ID: ${DISPENSE_CHANNEL_ID:-}
+      HALCYON_DISPENSE_PANEL_FILE: /data/state/dispense-panel.json
       # --- #status board + "Check a link" button ---
       STATUS_CHANNEL_ID: ${STATUS_CHANNEL_ID:-}
       STATUS_INTERVAL_MIN: ${STATUS_INTERVAL_MIN:-5}

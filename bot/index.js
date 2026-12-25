@@ -101,6 +101,10 @@ const DISPENSE_WEEKLY_LIMIT = Number(process.env.HALCYON_DISPENSE_WEEKLY || 3); 
 const DISPENSE_BOOSTER_LIMIT = Number(process.env.HALCYON_DISPENSE_BOOSTER || 8); // server boosters
 const DISPENSE_FILE = process.env.HALCYON_DISPENSE_FILE || "/data/state/dispense.json";
 const STAFF_UNLIMITED = (process.env.HALCYON_STAFF_UNLIMITED || "1") !== "0"; // staff bypass the cap
+// Where the public dispenser panel lives. If set, the bot EDITS that panel in place on
+// boot (and records it after /dispenser) so its copy stays current with no staff re-post.
+const DISPENSE_CHANNEL_ID = process.env.DISPENSE_CHANNEL_ID || "";
+const DISPENSE_PANEL_FILE = process.env.HALCYON_DISPENSE_PANEL_FILE || "/data/state/dispense-panel.json";
 // Invite-reward tiers: "RoleName:weeklyLimit" pairs. Role names resolved to IDs on
 // ready. FROZEN (see above) — kept only to honor existing role-holders' caps; no new
 // grants happen now that InviteForge no longer assigns these roles.
@@ -858,6 +862,11 @@ client.once("ready", async () => {
   console.log(`Halcyon bot online as ${client.user.tag}`);
   await buildTierRoleLimits().catch(() => {});
   await loadDispenseCounts().catch(() => {});
+  if (DISPENSE_CHANNEL_ID) {
+    await refreshDispenserPanel().catch((e) => console.error("[dispense] panel refresh failed:", e.message));
+  } else {
+    console.log("[dispense] DISPENSE_CHANNEL_ID not set — panel auto-refresh off (post with /dispenser)");
+  }
   console.log(
     `BYOD: ${MEMBER_ROLE_ID ? "verified-member-gated" : "any member"}, ` +
       `server IP ${SERVER_IP || "(unknown)"}, ${MAX_PER_DAY}/user/day → ${DOMAINS_FILE}`
@@ -1071,6 +1080,61 @@ function buildDispenserPanel() {
   return { embeds: [embed], components: [row] };
 }
 
+// The posted panel is a single persistent message, so to keep its copy current we edit
+// it in place rather than re-posting. We remember which message it is ({channelId,
+// messageId}) across restarts via the state volume.
+const DISPENSE_PANEL_TITLE = "🌿 Halcyon Link Dispenser";
+async function loadPanelRef() {
+  try { return JSON.parse(await readFile(DISPENSE_PANEL_FILE, "utf8")); }
+  catch { return {}; }
+}
+async function savePanelRef(channelId, messageId) {
+  try { await writeFile(DISPENSE_PANEL_FILE, JSON.stringify({ channelId, messageId })); }
+  catch (e) { console.error("[dispense] panel ref save failed:", e.message); }
+}
+// On boot, make the posted panel in DISPENSE_CHANNEL_ID match buildDispenserPanel():
+//   1) edit the message we last tracked (if it's still in that channel), else
+//   2) adopt any panel the bot already posted there (match by embed title) — this is
+//      what refreshes the old pre-existing panel the first time — else
+//   3) post a fresh one. Always records the message so later boots just edit it.
+async function refreshDispenserPanel() {
+  if (!DISPENSE_CHANNEL_ID) return;
+  let channel;
+  try { channel = await client.channels.fetch(DISPENSE_CHANNEL_ID); }
+  catch (e) { return console.error("[dispense] panel channel fetch failed:", e.message); }
+  if (!channel?.isTextBased?.()) return console.error("[dispense] DISPENSE_CHANNEL_ID is not a text channel");
+  const payload = buildDispenserPanel();
+
+  // 1) edit the message we last tracked (only if it's in this channel)
+  const ref = await loadPanelRef();
+  if (ref.messageId && ref.channelId === DISPENSE_CHANNEL_ID) {
+    try {
+      const msg = await channel.messages.fetch(ref.messageId);
+      await msg.edit(payload);
+      return console.log(`[dispense] panel refreshed in place (${ref.messageId})`);
+    } catch { /* deleted / not found — fall through to adopt or post */ }
+  }
+  // 2) adopt any existing panels the bot posted here (fixes a stale pre-existing panel)
+  try {
+    const recent = await channel.messages.fetch({ limit: 50 });
+    const mine = recent.filter(
+      (m) => m.author?.id === client.user.id && m.embeds?.[0]?.title === DISPENSE_PANEL_TITLE
+    );
+    if (mine.size) {
+      for (const m of mine.values()) { try { await m.edit(payload); } catch {} }
+      const newest = mine.first(); // fetch() returns newest-first
+      await savePanelRef(DISPENSE_CHANNEL_ID, newest.id);
+      return console.log(`[dispense] panel adopted + refreshed (${mine.size} found, tracking ${newest.id})`);
+    }
+  } catch (e) { console.error("[dispense] panel scan failed:", e.message); }
+  // 3) nothing to edit — post a fresh panel
+  try {
+    const msg = await channel.send(payload);
+    await savePanelRef(DISPENSE_CHANNEL_ID, msg.id);
+    console.log(`[dispense] panel posted fresh (${msg.id})`);
+  } catch (e) { console.error("[dispense] panel post failed:", e.message); }
+}
+
 // --- dispenser weekly quota -------------------------------------------------
 // Per-member count of free links handed out this week, persisted to disk so it
 // survives bot restarts. Staff / boosters / invite-reward roles bypass it.
@@ -1280,7 +1344,8 @@ client.on("interactionCreate", async (i) => {
     } else if (i.commandName === "dispenser") {
       // Post the persistent public panel (everyone sees the button), then confirm
       // privately to the staff member who ran it.
-      await i.channel.send(buildDispenserPanel());
+      const panelMsg = await i.channel.send(buildDispenserPanel());
+      await savePanelRef(i.channelId, panelMsg.id);
       await i.reply({
         content: "✅ Dispenser panel posted in this channel. Members tap the button to get a live link.",
         flags: MessageFlags.Ephemeral,
