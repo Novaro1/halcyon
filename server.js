@@ -749,6 +749,13 @@ function gatePage() {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <meta name="robots" content="noindex"/><title>Halcyon</title>
+<meta property="og:type" content="website"/><meta property="og:site_name" content="Halcyon"/>
+<meta property="og:title" content="Halcyon"/><meta property="og:description" content="A calm window on the open web."/>
+<meta property="og:image" content="https://plumage.clarity-hq.workers.dev/og?title=Halcyon&amp;subtitle=A+calm+window+on+the+open+web&amp;footer=halcyoncentral.com&amp;bg=04100d%2C0a211b&amp;angle=135&amp;fg=f4eee1&amp;accent=34f0be&amp;muted=9db3aa"/>
+<meta property="og:image:width" content="1200"/><meta property="og:image:height" content="630"/>
+<meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="Halcyon"/>
+<meta name="twitter:description" content="A calm window on the open web."/>
+<meta name="twitter:image" content="https://plumage.clarity-hq.workers.dev/og?title=Halcyon&amp;subtitle=A+calm+window+on+the+open+web&amp;footer=halcyoncentral.com&amp;bg=04100d%2C0a211b&amp;angle=135&amp;fg=f4eee1&amp;accent=34f0be&amp;muted=9db3aa"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,900;1,9..144,500&family=Hanken+Grotesk:wght@400;500&display=swap" rel="stylesheet"/>
 <style>
