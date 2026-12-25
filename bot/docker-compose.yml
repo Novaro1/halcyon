@@ -30,6 +30,8 @@ services:
       STATUS_CHANNEL_ID: ${STATUS_CHANNEL_ID:-}
       STATUS_INTERVAL_MIN: ${STATUS_INTERVAL_MIN:-5}
       HALCYON_GATE_URL: ${HALCYON_GATE_URL:-}
+      # Backend /healthz URL(s), comma-separated — end-to-end "can it actually proxy" check
+      HALCYON_BACKEND_HEALTH_URL: ${HALCYON_BACKEND_HEALTH_URL:-}
       # --- status outage alerts (ops channel) ---
       STATUS_ALERT_CHANNEL_ID: ${STATUS_ALERT_CHANNEL_ID:-}
       STATUS_ALERT_ROLE_ID: ${STATUS_ALERT_ROLE_ID:-}

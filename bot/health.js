@@ -137,6 +137,43 @@ export async function probeCatalog(base, { timeoutMs = 10000, fetchImpl = fetch,
   }
 }
 
+// Probe a BACKEND's end-to-end health endpoint: GET <healthUrl> (the server's
+// /healthz), which does a real outbound canary fetch and answers 200 {ok:true}
+// when the box can reach the open web, or 503 {ok:false,error} when it can't.
+// This is the one check the per-front page-probe can't do: a CDN-hosted static
+// front serves its shell (→ UP) even while the backend it tunnels through is
+// dead. Since every front funnels to one backend, the bot gates the whole fleet
+// on this. Same verdict shape as probe() so StatusMonitor can track it. Never
+// throws — a failure is a DOWN verdict.
+export async function probeBackend(healthUrl, { timeoutMs = 6000, fetchImpl = fetch } = {}) {
+  const started = Date.now();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(healthUrl, {
+      redirect: "manual",
+      signal: ctrl.signal,
+      headers: { "User-Agent": "HalcyonStatusBot/1.0 (+backend-check)", Accept: "application/json" },
+    });
+    let json = null;
+    try { json = JSON.parse((await res.text()).slice(0, 4096)); } catch { /* non-JSON */ }
+    const ms = Date.now() - started;
+    if (res.status === 200 && json && json.ok === true) {
+      return { url: healthUrl, backend: true, state: UP, reason: "ok", status: 200, ms };
+    }
+    // 503 {ok:false} is the backend telling us egress is broken; anything else
+    // non-200 is the backend itself struggling (Caddy up, app wedged, etc.).
+    const reason = (json && json.error) || (res.status === 503 ? "backend can't reach the web" : `backend HTTP ${res.status}`);
+    return { url: healthUrl, backend: true, state: DOWN, reason, status: res.status, ms };
+  } catch (e) {
+    const reason =
+      e.name === "AbortError" ? `no response in ${timeoutMs / 1000}s (timeout)` : (e.message || "unreachable");
+    return { url: healthUrl, backend: true, state: DOWN, reason, status: null, ms: Date.now() - started };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Tracks each host's state across polls and reports only *confirmed* changes, so
 // a single blip (one timeout from a flaky free-DNS host or a transient filter
 // hiccup) doesn't page staff. A new verdict must repeat `confirmThreshold` times

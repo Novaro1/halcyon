@@ -43,7 +43,7 @@ import {
 } from "discord.js";
 import { resolve4 } from "node:dns/promises";
 import { readFile, appendFile, writeFile } from "node:fs/promises";
-import { probe, probeCatalog, StatusMonitor, formatAlert, STATE_EMOJI, UP, DEGRADED, DOWN } from "./health.js";
+import { probe, probeCatalog, probeBackend, StatusMonitor, formatAlert, STATE_EMOJI, UP, DEGRADED, DOWN } from "./health.js";
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.DISCORD_CLIENT_ID;
@@ -121,6 +121,13 @@ const DISPENSE_TIERS = (process.env.HALCYON_DISPENSE_TIERS || "Recruiter:5,Conne
 const GATE_URL =
   process.env.HALCYON_GATE_URL ||
   (() => { try { return new URL(LINKS_URL).origin; } catch { return ""; } })();
+// Backend end-to-end health. Every front funnels to a backend's wisp tunnel; the
+// per-front page-probe can't see a dead backend (CDN static fronts still serve
+// their shell), so we also hit the backend's /healthz (real outbound canary) and
+// gate the fleet on it — a dead backend stops the dispenser handing out links
+// that load but can't proxy. Comma-list for future multi-backend; empty = off.
+const BACKEND_HEALTH_URLS = (process.env.HALCYON_BACKEND_HEALTH_URL || "")
+  .split(",").map((s) => s.trim()).filter(Boolean);
 // --- Filter Fleet /check ---
 // /check <url> queries the user's own filter-checker fleet (the Filter Fleet API)
 // and shows which school filters block vs clear the domain — the in-house version
@@ -624,20 +631,40 @@ async function probeAll() {
     const up = await ping(GATE_URL);
     gate = { url: GATE_URL, state: up ? UP : DOWN, reason: up ? "ok" : "unreachable", gate: true };
   }
-  return { results, catalogs, gate };
+  // End-to-end backend health — the one thing the per-front probe can't see.
+  let backends = [];
+  if (BACKEND_HEALTH_URLS.length) {
+    backends = await Promise.all(BACKEND_HEALTH_URLS.map((u) => probeBackend(u)));
+  }
+  return { results, catalogs, gate, backends };
+}
+
+// Is the proxy backend usable? Gates the dispenser so a dead backend never yields
+// a link that loads but can't proxy. Fail-open when unconfigured or still unknown
+// (cold start); blocks only on a CONFIRMED-down backend (StatusMonitor debounces
+// transients). With one backend today this is simply "is it down"; the list form
+// extends to per-front backend mapping when a second backend lands.
+function backendOk() {
+  if (!BACKEND_HEALTH_URLS.length) return true;
+  return BACKEND_HEALTH_URLS.some((u) => monitor.stateOf(u) !== DOWN);
 }
 
 // Public board content — an honest summary. A mirror counts as healthy only if
 // it's actually serving the Halcyon page; per-host detail is kept for the ops
 // channel rather than shown to everyone.
-function statusPayload({ results, gate }) {
+function statusPayload({ results, gate, backends = [] }) {
   const total = results.length;
   const up = results.filter((r) => r.state === UP).length;
   const gateBad = gate && gate.state !== UP;
+  // Every front tunnels through a backend; if they're all down, even fronts whose
+  // shell still loads can't proxy — say so loudly, since the mirror count lies here.
+  const backendBad = backends.length > 0 && backends.every((b) => b.state !== UP);
 
   const header =
     total === 0
       ? "⚪ **No mirrors configured**"
+      : backendBad
+      ? "🔴 **Proxy backend down — links won't load right now**"
       : up === total && !gateBad
       ? "🟢 **All systems operational**"
       : up === 0
@@ -684,7 +711,9 @@ async function postAlerts(transitions) {
     return console.error("[status] alert channel missing/not text — check STATUS_ALERT_CHANNEL_ID + bot access");
   }
   for (const t of transitions) {
-    const label = t.result.gate
+    const label = t.result.backend
+      ? "proxy backend"
+      : t.result.gate
       ? "login gate"
       : t.result.catalog
       ? `games · ${hostLabel(t.key)}`
@@ -703,7 +732,7 @@ async function pollCycle() {
   if (!statusMessage) await ensureStatusMessage(payload);
   else await statusMessage.edit(payload).catch(async () => { statusMessage = null; await ensureStatusMessage(payload); });
 
-  const all = [...snap.results, ...(snap.catalogs || []), ...(snap.gate ? [snap.gate] : [])];
+  const all = [...snap.results, ...(snap.catalogs || []), ...(snap.gate ? [snap.gate] : []), ...(snap.backends || [])];
   const transitions = monitor.update(all);
   if (transitions.length) {
     console.log("[status] " + transitions.map((t) => `${hostLabel(t.key)} ${t.from}→${t.to}`).join(", "));
@@ -1041,6 +1070,10 @@ function shuffle(a) {
 async function pickLiveMirror(terms = []) {
   const mirrors = (await fetchMirrors()).filter((m) => linkMatchesTerms(m, terms));
   if (!mirrors.length) return { mirror: null, reason: "none" };
+  // If the backend every front tunnels through is confirmed down, even a front
+  // whose shell loads (CDN static fronts) can't proxy — don't spend a quota link
+  // on a dead one. The dispenser maps this to the friendly "try again" reply.
+  if (!backendOk()) return { mirror: null, reason: "backend-down" };
   // Prefer hosts the background poller last saw UP; fall back to all when the
   // poller is cold/disabled (stateOf → null for every host).
   let pool = mirrors.filter((m) => monitor.stateOf(m.url) === UP);

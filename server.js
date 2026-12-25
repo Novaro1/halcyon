@@ -149,6 +149,46 @@ const wispLimiter = makeLimiter(num("HALCYON_RL_WISP", 300), 60_000); // upgrade
 const MAX_WISP_CONCURRENT = num("HALCYON_MAX_CONN", 128); // concurrent tunnels/IP
 const wispConns = new Map(); // ip -> live connection count
 
+// ---- /healthz — end-to-end backend self-test ------------------------------
+// The bot's per-front probe only proves a front SHELL loads (CDN-hosted static
+// fronts answer 200 with the Halcyon signature even when THIS backend is down),
+// so a dead backend showed green and the dispenser kept handing out links that
+// load but can't proxy. /healthz proves the box can actually reach the open web:
+// it fetches a tiny, highly-reliable canary and reports ok/latency. The bot hits
+// this once a cycle and, since every front funnels to one backend, gates the
+// whole fleet on the result. The canary is server-chosen (no user input → no
+// SSRF), the result is cached so /healthz can't be used to spam outbound fetches,
+// and the fetch has a short timeout so /healthz always answers fast — even mid-
+// outage. v1 proves outbound reachability (catches box-down / OVH-outage /
+// null-route / blocked egress); a future v2 could route the canary through an
+// in-process wisp loopback for frame-level fidelity.
+const HEALTH_CANARY = process.env.HALCYON_HEALTH_CANARY || "https://www.gstatic.com/generate_204";
+const HEALTH_CANARY_TIMEOUT = num("HALCYON_HEALTH_TIMEOUT_MS", 4000);
+const HEALTH_CACHE_MS = num("HALCYON_HEALTH_CACHE_MS", 12_000);
+let healthCache = { at: 0, ok: false, ms: null, status: null, error: null };
+async function checkHealth() {
+  const now = Date.now();
+  if (now - healthCache.at < HEALTH_CACHE_MS) return healthCache;
+  const started = Date.now();
+  try {
+    const res = await fetch(HEALTH_CANARY, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(HEALTH_CANARY_TIMEOUT),
+      headers: { "User-Agent": "HalcyonHealthz/1.0" },
+    });
+    // Any answer from the canary (204/200/3xx) proves egress works; only a
+    // network failure/timeout means we can't reach the open web.
+    healthCache = { at: now, ok: true, ms: Date.now() - started, status: res.status, error: null };
+  } catch (e) {
+    healthCache = {
+      at: now, ok: false, ms: Date.now() - started, status: null,
+      error: e?.name === "TimeoutError" ? `canary timeout (${HEALTH_CANARY_TIMEOUT}ms)` : (e?.message || "canary unreachable"),
+    };
+  }
+  return healthCache;
+}
+
 // ---- Proof-of-work gate ---------------------------------------------------
 // Instead of a passphrase or a third-party CAPTCHA (whose hostname allowlists
 // can't cover unlimited rotating front links), the gate is a self-hosted proof-
@@ -853,6 +893,19 @@ const server = http.createServer(async (req, res) => {
       const ok = allowedDomain(url.searchParams.get("domain") || "");
       res.writeHead(ok ? 200 : 403, { "Content-Type": "text/plain" });
       return res.end(ok ? "ok" : "no");
+    }
+
+    // End-to-end backend health (see checkHealth above). Answered before the
+    // rate-limiter/auth so the bot's poll always gets through. 200 when the box
+    // can reach the open web, 503 when it can't → the bot gates the whole fleet
+    // on this so a dead backend stops the dispenser handing out dead links.
+    if (path === "/healthz") {
+      const h = await checkHealth();
+      res.writeHead(h.ok ? 200 : 503, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      });
+      return res.end(JSON.stringify({ ok: h.ok, ms: h.ms, canaryStatus: h.status, error: h.error }));
     }
 
     const ip = clientIp(req);
