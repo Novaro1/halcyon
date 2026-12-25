@@ -82,7 +82,9 @@ Deno.serve({ port: Number(Deno.env.get("PORT") ?? 8080), hostname: "0.0.0.0" }, 
   }
 
   // ---- PoW HTTP relay ----
-  if (p === "/challenge" || p === "/auth") {
+  // PoW (/challenge,/auth) + the AI cheap-API fallback (/ai-llm, streamed SSE) are
+  // all forwarded to the backend server-side; r.body is piped so streaming works.
+  if (p === "/challenge" || p === "/auth" || p === "/ai-llm") {
     const headers = new Headers(req.headers);
     headers.delete("host");
     headers.delete("origin");

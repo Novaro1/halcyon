@@ -1111,6 +1111,154 @@
     },
   };
 
+  // ===== Cheap-API fallback engine ("llm") — PRE-BUILT, inactive by default =====
+  // Same interface as aiApi above, but answers come from the server-side LLM proxy
+  // at same-origin /ai-llm (relayed to the backend on static fronts), which holds
+  // the provider key. No hidden Google frame → no "unusual traffic" wall, so
+  // onChallenge never fires. Selected only when the "llm" engine is active (see
+  // AI_ENGINE below); otherwise the Google-AI-Mode scrape engine (aiApi) is used.
+  // This is the fallback for if the quick-check CAPTCHA proves too frequent under
+  // real multi-user load — see deploy/ai-residential-egress-scope.md.
+  function aiEscHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  // Inline markdown on ALREADY-ESCAPED text → a safe tag whitelist.
+  function aiMdInline(s) {
+    s = s.replace(/`([^`]+)`/g, (_, c) => "<code>" + c + "</code>");
+    s = s.replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[^*])\*([^*\n]+?)\*/g, "$1<em>$2</em>");
+    s = s.replace(/(^|[^_\w])_([^_\n]+?)_/g, "$1<em>$2</em>");
+    // Links: http/https only (scheme forced), so no javascript:/data: injection.
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      (_, t, u) => '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + t + "</a>");
+    return s;
+  }
+  // Markdown → safe HTML. Escapes everything first, then builds a whitelist of
+  // p / h4 / ul / ol / li / strong / em / code / pre / a. innerHTML-safe.
+  function aiMdToHtml(md) {
+    const out = [];
+    const parts = String(md || "").split("```");
+    for (let i = 0; i < parts.length; i++) {
+      if (i % 2 === 1) {                     // inside a fenced code block
+        let code = parts[i];
+        const firstNL = code.indexOf("\n");
+        if (firstNL >= 0 && /^[a-zA-Z0-9+#.\- ]*$/.test(code.slice(0, firstNL))) code = code.slice(firstNL + 1);
+        out.push("<pre><code>" + aiEscHtml(code.replace(/\n$/, "")) + "</code></pre>");
+        continue;
+      }
+      const lines = parts[i].split("\n");
+      let list = null, para = [];
+      const flushList = () => { if (list) { out.push("</" + list + ">"); list = null; } };
+      const flushPara = () => { if (para.length) { out.push("<p>" + aiMdInline(aiEscHtml(para.join(" "))) + "</p>"); para = []; } };
+      for (const raw of lines) {
+        const line = raw.replace(/\s+$/, "");
+        if (!line.trim()) { flushPara(); flushList(); continue; }
+        let m;
+        if ((m = line.match(/^#{1,6}\s+(.*)$/))) { flushPara(); flushList(); out.push("<h4>" + aiMdInline(aiEscHtml(m[1])) + "</h4>"); continue; }
+        if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { flushPara(); if (list !== "ul") { flushList(); out.push("<ul>"); list = "ul"; } out.push("<li>" + aiMdInline(aiEscHtml(m[1])) + "</li>"); continue; }
+        if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flushPara(); if (list !== "ol") { flushList(); out.push("<ol>"); list = "ol"; } out.push("<li>" + aiMdInline(aiEscHtml(m[1])) + "</li>"); continue; }
+        flushList(); para.push(line.trim());
+      }
+      flushPara(); flushList();
+    }
+    return out.join("");
+  }
+  function aiFileToDataURL(file) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(r.error || new Error("read failed"));
+      r.readAsDataURL(file);
+    });
+  }
+  const aiLlm = { convo: [], busy: false, ctrl: null };
+  const aiLlmApi = {
+    warm() {},                                      // nothing to prewarm
+    hasConversation() { return aiLlm.convo.length > 0; },
+    async ask(question, cbs = {}) {
+      question = String(question || "").trim();
+      const files = cbs.files && cbs.files.length ? cbs.files : null;
+      if (!question && !files) return;
+      if (aiLlm.busy) { cbs.onError && cbs.onError(new Error("busy")); return; }
+      aiLlm.busy = true;
+      const ctrl = new AbortController();
+      aiLlm.ctrl = ctrl;
+      let content;
+      if (files) {
+        content = [{ type: "text", text: question || (files.length > 1 ? "What are these images?" : "What is in this image?") }];
+        for (const f of files) { try { content.push({ type: "image_url", image_url: { url: await aiFileToDataURL(f) } }); } catch {} }
+      } else {
+        content = question;
+      }
+      aiLlm.convo.push({ role: "user", content });
+      let text = "";
+      try {
+        const resp = await fetch("/ai-llm", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ messages: aiLlm.convo }),
+          signal: ctrl.signal,
+        });
+        if (!resp.ok || !resp.body) throw new Error("ai-llm HTTP " + resp.status);
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (!data || data === "[DONE]") continue;
+            try {
+              const j = JSON.parse(data);
+              const d = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+              if (d) { text += d; cbs.onUpdate && cbs.onUpdate(aiMdToHtml(text)); }
+            } catch {}
+          }
+        }
+        if (text.trim()) {
+          aiLlm.convo.push({ role: "assistant", content: text });
+          const html = aiMdToHtml(text);
+          cbs.onDone && cbs.onDone(html);
+          return html;
+        }
+        aiLlm.convo.pop();                          // empty reply — don't desync the thread
+        cbs.onDone && cbs.onDone("");
+        return "";
+      } catch (e) {
+        if (e && e.name === "AbortError") {         // Stop pressed: keep any partial answer
+          if (text.trim()) { aiLlm.convo.push({ role: "assistant", content: text }); const h = aiMdToHtml(text); cbs.onDone && cbs.onDone(h); return h; }
+          aiLlm.convo.pop(); cbs.onDone && cbs.onDone(""); return "";
+        }
+        aiLlm.convo.pop();                          // failed turn — drop the dangling user msg
+        cbs.onError && cbs.onError(e);
+        throw e;
+      } finally {
+        aiLlm.busy = false;
+        aiLlm.ctrl = null;
+      }
+    },
+    stop() { try { aiLlm.ctrl && aiLlm.ctrl.abort(); } catch {} },
+    reset() { try { aiLlm.ctrl && aiLlm.ctrl.abort(); } catch {} aiLlm.convo = []; aiLlm.ctrl = null; },
+  };
+
+  // Which AI engine is live. Default "scrape" (the Google-AI-Mode engine) so this
+  // pre-build changes nothing. Flip to "llm" fleet-wide by setting
+  // window.HALCYON_AI_ENGINE="llm" in the front shell + rebuilding (and setting
+  // HALCYON_AI_KEY on the backend); or per-browser for testing via
+  // localStorage["halcyon:aiengine"]="llm".
+  const AI_ENGINE = (() => {
+    try { const o = localStorage.getItem("halcyon:aiengine"); if (o === "llm" || o === "scrape") return o; } catch {}
+    return (typeof window !== "undefined" && window.HALCYON_AI_ENGINE === "llm") ? "llm" : "scrape";
+  })();
+  const aiActive = AI_ENGINE === "llm" ? aiLlmApi : aiApi;
+
   const Halcyon = {
     /** Give the runtime the container element where tab <iframe>s are mounted. */
     initTabs(container) {
@@ -1253,8 +1401,9 @@
     },
     /** Warm up the SW + controller ahead of the first navigation. */
     preboot: boot,
-    /** Halcyon AI — custom chat backed by a hidden, proxied AI Mode engine. */
-    ai: aiApi,
+    /** Halcyon AI — custom chat. Default engine scrapes a hidden proxied AI Mode
+     *  frame; the "llm" engine (aiLlmApi) is the server-side cheap-API fallback. */
+    ai: aiActive,
   };
 
   window.Halcyon = Halcyon;
