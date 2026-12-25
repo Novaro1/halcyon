@@ -89,14 +89,21 @@ const HEARTBEAT_ENABLED = String(process.env.HEARTBEAT_ENABLED ?? "1") !== "0";
 const HEARTBEAT_TEST = String(process.env.HEARTBEAT_TEST ?? "0") === "1"; // fire once on boot (verify)
 let heartbeatLastDate = null; // "YYYY-MM-DD" (UTC) of the last fire, persisted
 // Dispenser weekly quota — a LADDER, never unlimited (except staff, an admin
-// convenience). Base for everyone, a bump for boosters, and higher caps the more
-// invites you've earned (the invite-reward roles). Highest matching tier wins.
+// convenience). Base for everyone, a bump for boosters. Highest matching tier wins.
+// NOTE (2026-12-26): the INVITE tiers are FROZEN. InviteForge retired invite-reward
+// roles on 2026-12-20 (Discord's Platform Manipulation Policy flags "invite rewards"
+// as artificial membership inflation), so no new member can earn Recruiter/Connector/
+// Ambassador anymore. We still HONOR the roles for members who already hold them (see
+// limitFor below), but the bot no longer advertises inviting as a way to raise your
+// cap. Do NOT re-add an invite→role incentive — it's the exact mechanic the policy
+// discourages. Boost + base are the live levers.
 const DISPENSE_WEEKLY_LIMIT = Number(process.env.HALCYON_DISPENSE_WEEKLY || 3); // base, no role
 const DISPENSE_BOOSTER_LIMIT = Number(process.env.HALCYON_DISPENSE_BOOSTER || 8); // server boosters
 const DISPENSE_FILE = process.env.HALCYON_DISPENSE_FILE || "/data/state/dispense.json";
 const STAFF_UNLIMITED = (process.env.HALCYON_STAFF_UNLIMITED || "1") !== "0"; // staff bypass the cap
 // Invite-reward tiers: "RoleName:weeklyLimit" pairs. Role names resolved to IDs on
-// ready. Climbing tiers (more invites) = more weekly links.
+// ready. FROZEN (see above) — kept only to honor existing role-holders' caps; no new
+// grants happen now that InviteForge no longer assigns these roles.
 const DISPENSE_TIERS = (process.env.HALCYON_DISPENSE_TIERS || "Recruiter:5,Connector:8,Ambassador:12,Booster:8")
   .split(",")
   .map((s) => s.trim())
@@ -1049,7 +1056,7 @@ function buildDispenserPanel() {
     .setTitle("🌿 Halcyon Link Dispenser")
     .setDescription(
       "Press the button for a **working Halcyon link**, picked live right now — only you can see it.\n\n" +
-        `🎟️ **${DISPENSE_WEEKLY_LIMIT} free links a week** — invite friends or boost the server for more.\n` +
+        `🎟️ **${DISPENSE_WEEKLY_LIMIT} free links a week** — boost the server for more.\n` +
         "🔁 **Blocked at school?** Press again for a different one.\n" +
         "✅ Every link is health-checked the moment you ask, so you won't get a dead one.\n" +
         "🔒 Keep links in the server — don't repost them publicly, or they get blocked faster."
@@ -1103,7 +1110,7 @@ async function buildTierRoleLimits() {
     }
     const ladder = [...tierRoleLimits.values()].sort((a, b) => a - b).join("/") || "none";
     console.log(
-      `[dispense] base ${DISPENSE_WEEKLY_LIMIT}/wk · booster ${DISPENSE_BOOSTER_LIMIT} · invite tiers ${ladder} · staff ${STAFF_UNLIMITED ? "unlimited" : "base"}`
+      `[dispense] base ${DISPENSE_WEEKLY_LIMIT}/wk · booster ${DISPENSE_BOOSTER_LIMIT} · invite tiers ${ladder} (frozen — legacy holders only) · staff ${STAFF_UNLIMITED ? "unlimited" : "base"}`
     );
   } catch (e) {
     console.error("[dispense] couldn't resolve tier roles:", e.message);
@@ -1161,7 +1168,7 @@ function buildDispenseReplyPayload(pick, remaining, limit) {
     ? "✨ _Unlimited (staff)._"
     : remaining > 0
       ? `_${remaining} of ${limit} links left this week. Blocked? Tap **Another**._`
-      : "_That was your last link this week — resets Monday. 📈 Invite friends to raise your weekly limit._";
+      : "_That was your last link this week — resets Monday. 🚀 Boost the server to raise your weekly limit._";
   const embed = new EmbedBuilder()
     .setColor(BRAND)
     .setTitle("🌿 Here's your link")
@@ -1207,9 +1214,7 @@ client.on("interactionCreate", async (i) => {
               .setTitle("🚦 Out of links this week")
               .setDescription(
                 `You've used all **${gate.limit}** of your links this week — they reset <t:${reset}:R>.\n\n` +
-                  "📈 **Want more each week?** Invite friends to climb the reward tiers " +
-                  "(**Recruiter → Connector → Ambassador** — more invites, more weekly links), " +
-                  "or 🚀 **boost the server** for a bump."
+                  "🚀 **Want more each week?** Boost the server for a higher weekly cap."
               ),
           ],
         });
