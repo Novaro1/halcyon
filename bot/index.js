@@ -13,6 +13,9 @@
 //   /links       → the full working-links list (staff audit; was member-facing)
 //   /status      → live reachability of every mirror (staff audit; was member-facing)
 //   /addlink, /removelink → manage the gate-KV link set
+//   /incident    → post a brief human explanation of an outage into #status-alerts
+//                  (context for the people the monitor's ping pulled in; no re-ping
+//                  by default). Shares its format with monitor/incident.mjs.
 //
 // It also runs an auto-updating #status board (STATUS_CHANNEL_ID) with a
 // "Check a link" button → a modal where anyone pastes a URL and privately gets back
@@ -872,7 +875,41 @@ const commands = [
     .addStringOption((o) =>
       o.setName("url").setDescription("The link's URL or host to remove").setRequired(true)
     ),
+  // Post a short human explanation of an incident into #status-alerts — context
+  // for the people the monitor's outage ping already pulled in. Does NOT re-ping
+  // the role by default (the alert already did); set ping:true for a big one.
+  new SlashCommandBuilder()
+    .setName("incident")
+    .setDescription("Post a brief incident explanation to #status-alerts (staff)")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption((o) =>
+      o.setName("summary").setDescription("One line: what happened").setRequired(true)
+    )
+    .addStringOption((o) =>
+      o.setName("status").setDescription("Incident stage (default: resolved)").setRequired(false)
+        .addChoices(
+          { name: "🔴 Investigating", value: "investigating" },
+          { name: "🟠 Identified", value: "identified" },
+          { name: "🟡 Monitoring", value: "monitoring" },
+          { name: "🟢 Resolved", value: "resolved" }
+        )
+    )
+    .addStringOption((o) =>
+      o.setName("detail").setDescription("Optional longer explanation / impact").setRequired(false)
+    )
+    .addBooleanOption((o) =>
+      o.setName("ping").setDescription("Re-ping the status-alert role? (default no — the alert already pinged)").setRequired(false)
+    ),
 ].map((c) => c.toJSON());
+
+// --- Incident notes (shared shape with monitor/incident.mjs) ---
+// Stage → emoji, Discord embed colour, and label. Default stage is "resolved".
+const INCIDENT_STAGES = {
+  investigating: { emoji: "🔴", color: 0xed4245, label: "Investigating" },
+  identified:    { emoji: "🟠", color: 0xfaa61a, label: "Identified" },
+  monitoring:    { emoji: "🟡", color: 0xfee75c, label: "Monitoring" },
+  resolved:      { emoji: "🟢", color: BRAND,    label: "Resolved" },
+};
 
 async function registerCommands() {
   const rest = new REST({ version: "10" }).setToken(TOKEN);
@@ -1414,6 +1451,46 @@ client.on("interactionCreate", async (i) => {
         res.removed
           ? `🗑️ Removed **${url}** (${res.count} link(s) left).`
           : `⚠️ No link matched **${url}** — nothing removed.`
+      );
+    } else if (i.commandName === "incident") {
+      await i.deferReply({ flags: MessageFlags.Ephemeral });
+      if (!STATUS_ALERT_CHANNEL_ID)
+        return i.editReply("⚠️ No #status-alerts channel configured (set STATUS_ALERT_CHANNEL_ID).");
+      const ch = await client.channels.fetch(STATUS_ALERT_CHANNEL_ID).catch(() => null);
+      if (!ch || !ch.isTextBased?.())
+        return i.editReply("⚠️ Can't reach the #status-alerts channel — check STATUS_ALERT_CHANNEL_ID + bot access.");
+
+      const summary = i.options.getString("summary").trim();
+      const detail = (i.options.getString("detail") || "").trim();
+      const stageKey = i.options.getString("status") || "resolved";
+      const stage = INCIDENT_STAGES[stageKey] || INCIDENT_STAGES.resolved;
+      const ping = i.options.getBoolean("ping") || false;
+
+      const embed = new EmbedBuilder()
+        .setColor(stage.color)
+        .setTitle(`${stage.emoji} Incident update — ${stage.label}`)
+        .setDescription(detail ? `**${summary}**\n\n${detail}` : `**${summary}**`)
+        .setTimestamp(new Date());
+
+      // Attach to the incident the members already saw: reply to the most recent
+      // message in #status-alerts (the monitor's alert line) when there is one.
+      let reference;
+      try {
+        const recent = await ch.messages.fetch({ limit: 1 });
+        const last = recent.first();
+        if (last) reference = last.id;
+      } catch {}
+
+      const doPing = ping && STATUS_ALERT_ROLE_ID;
+      await ch.send({
+        content: doPing ? `<@&${STATUS_ALERT_ROLE_ID}>` : undefined,
+        embeds: [embed],
+        ...(reference ? { reply: { messageReference: reference, failIfNotExists: false } } : {}),
+        allowedMentions: doPing ? { roles: [STATUS_ALERT_ROLE_ID] } : { parse: [] },
+      });
+      await i.editReply(
+        `✅ Posted incident update (**${stage.label}**) to <#${STATUS_ALERT_CHANNEL_ID}>` +
+          (doPing ? " and pinged the status-alert role." : " — no role ping.")
       );
     }
   } catch (err) {

@@ -34,6 +34,30 @@ For a quick one-shot manual check:
 node monitor/games-check.mjs      # 🟢/🟠/🔴 per source, non-zero exit if any is not UP
 ```
 
+## Incident notes (explain an alert)
+
+When the monitor fires a 🔴 outage alert it **pings the status-alert role** — so
+members get pulled in with no "why". Two matching tools post a short human
+explanation into the SAME `#status-alerts` channel, in a consistent format
+(title · impact · stage · timestamp), **without re-pinging** unless you ask:
+
+```bash
+# webhook script — runs ANYWHERE (incl. your laptop), survives a full backend outage
+node monitor/incident.mjs "Brief backend blip during a planned upgrade"
+node monitor/incident.mjs -s monitoring -d "Cause found, watching recovery" "Login gate flaky"
+node monitor/incident.mjs -s resolved --ping "Major outage — all links back"   # re-pings the role
+```
+
+`--status` is `investigating | identified | monitoring | resolved` (default
+`resolved`); `--detail` adds a longer line; `--ping` re-mentions the role (off by
+default — the alert already pinged). It reads `HALCYON_ALERT_WEBHOOK` (and
+`STATUS_ALERT_ROLE_ID` for `--ping`) from the env or from `monitor/monitor.env`.
+
+The bot has the convenient in-Discord equivalent, **`/incident`** (staff-only),
+which posts the same embed as a reply to the latest alert. Use the **script**
+mid-outage, though: the bot runs on the proxy box, so it can't post while that
+box is the thing that's down.
+
 ## KV integrity checks (one-shot)
 
 Two complementary checks on the gate KV's link labels — both read the KV via the gate
