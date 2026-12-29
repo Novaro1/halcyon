@@ -1,6 +1,8 @@
 node_modules/
 .work/
 .mint-log.json
+.mint-securly-log.json
+.securly-pending.json
 .pending/
 .disabled
 *.tar.gz
