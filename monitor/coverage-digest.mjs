@@ -146,7 +146,7 @@ async function fleetCheck(base, key, host, checkers) {
   const d = await r.json();
   const blocked = new Map(); // checker id -> true/false (undefined = couldn't check)
   for (const res of d.results || []) if (typeof res.blocked === "boolean") blocked.set(res.checker, res.blocked);
-  return blocked;
+  return { blocked, hourRemaining: d?.quota?.hourRemaining };
 }
 
 function bar(n) { return n <= 0 ? "🔴" : n < MIN ? "🟡" : "🟢"; }
@@ -194,32 +194,61 @@ const covRows = [...byLabel.entries()]
 
 const thin = covRows.filter((r) => r.priority && r.count < MIN); // priority filters under threshold
 
-// drift (stale tags) + cloak (leaks) over LIVE links
-const drift = []; // { host, filter }
+// ---- cloak (leaks) over ALL live links — cheap, no fleet ----
 const leaks = []; // { host }
+for (const { m, p } of live) {
+  // a Linewize-tagged front must serve ZERO literal "/wisp/" (gated 401 = proof-by-construction)
+  if ((m.filters || []).some((f) => norm(f) === "linewize") && !p.gated && p.body.includes("/wisp/")) leaks.push({ host: hostOf(m.url) });
+}
+
+// ---- drift (stale tags): quota-paced, priority filters only, week-rotated ----
+// A full exhaustive drift pass costs far more than the Fleet's per-key hourly
+// quota (KEY_HOURLY=60, all-or-nothing preflight per request). So each week we
+// verify one rotating SLICE of links, and only PRIORITY/vendor-global filters
+// (Tier-3 iboss/lanschool/aristotle "drift" by nature — not authoritative, and
+// noisy to re-check). Full coverage comes around every ~K weeks. For an instant
+// full sweep, run monitor/drift-check.mjs (local checkers, no API quota).
+const drift = []; // { host, filter }
 const FLEET_URL = process.env.FLEET_URL || "https://filter-fleet-947011626629.us-central1.run.app";
 let FLEET_KEY = process.env.FLEET_KEY || "";
 if (!FLEET_KEY && DO_FLEET) { try { FLEET_KEY = readFileSync("/Users/everest/filters/.api-key", "utf8").trim(); } catch {} }
-let fleetRan = false;
+const DRIFT_BUDGET = Number(process.env.COVERAGE_DRIFT_BUDGET || 45) || 45;
+const driftInfo = { ran: false, checked: 0, total: 0, slice: 0, slices: 1, skipped: false };
 
-for (const { m, p } of live) {
-  const host = hostOf(m.url);
-  const claimed = m.filters || [];
-  // cloak: a Linewize-tagged front must serve ZERO literal "/wisp/" (gated 401 = proof-by-construction)
-  if (claimed.some((f) => norm(f) === "linewize") && !p.gated && p.body.includes("/wisp/")) leaks.push({ host });
-  // drift: ask the fleet about the checkable filters this link claims
-  if (DO_FLEET && FLEET_KEY && host) {
-    const claimCheckers = [...new Set(claimed.map((f) => CHECKER.get(norm(f))).filter(Boolean))];
-    if (claimCheckers.length) {
-      try {
-        const blocked = await fleetCheck(FLEET_URL, FLEET_KEY, host, claimCheckers);
-        fleetRan = true;
-        for (const f of claimed) {
-          const chk = CHECKER.get(norm(f));
-          if (chk && blocked.get(chk) === true) drift.push({ host, filter: labelFor(norm(f)) });
-        }
-      } catch (e) { /* fleet hiccup on this host — skip, report overall below */ }
-    }
+if (DO_FLEET && FLEET_KEY) {
+  // candidates: live links claiming ≥1 priority filter that has a fleet checker
+  const cands = [];
+  for (const { m } of live) {
+    const host = hostOf(m.url); if (!host) continue;
+    const checks = [...new Set((m.filters || [])
+      .map((f) => norm(f))
+      .filter((k) => PRIORITY.get(k)?.priority && CHECKER.get(k))
+      .map((k) => CHECKER.get(k)))];
+    if (checks.length) cands.push({ host, filters: m.filters || [], checks });
+  }
+  cands.sort((a, b) => a.host.localeCompare(b.host));
+  driftInfo.total = cands.length;
+  // pack candidates into budget-sized slices; pick this week's by rotation
+  const slices = [[]];
+  let used = 0;
+  for (const c of cands) {
+    if (used + c.checks.length > DRIFT_BUDGET && slices[slices.length - 1].length) { slices.push([]); used = 0; }
+    slices[slices.length - 1].push(c); used += c.checks.length;
+  }
+  driftInfo.slices = slices.length;
+  driftInfo.slice = Math.floor(Date.now() / (7 * 864e5)) % slices.length;
+  let hourLeft = Infinity;
+  for (const c of slices[driftInfo.slice]) {
+    if (hourLeft < c.checks.length) { driftInfo.skipped = true; break; } // not enough quota left this window
+    try {
+      const { blocked, hourRemaining } = await fleetCheck(FLEET_URL, FLEET_KEY, c.host, c.checks);
+      driftInfo.ran = true; driftInfo.checked++;
+      if (typeof hourRemaining === "number") hourLeft = hourRemaining;
+      for (const f of c.filters) {
+        const chk = CHECKER.get(norm(f));
+        if (chk && c.checks.includes(chk) && blocked.get(chk) === true) drift.push({ host: c.host, filter: labelFor(norm(f)) });
+      }
+    } catch { /* fleet hiccup / quota on this host — skip */ }
   }
 }
 
@@ -244,10 +273,11 @@ if (thin.length || zeroPriority.length) {
   for (const r of thin) L.push(`  ${r.count === 0 ? "🔴" : "🟡"} ${r.label}: ${r.count} live link${r.count === 1 ? "" : "s"}`);
 } else L.push(`THIN / MISSING: none — every priority filter has ≥${MIN} live links ✓`);
 L.push("");
+const driftScope = `priority filters, slice ${driftInfo.slice + 1}/${driftInfo.slices}, ${driftInfo.checked}/${driftInfo.total} links`;
 if (!DO_FLEET) L.push("DRIFT: skipped (--no-fleet)");
 else if (!FLEET_KEY) L.push("DRIFT: skipped (no FLEET_KEY set)");
-else if (drift.length) { L.push("DRIFT (claimed, but the fleet now BLOCKS — retag):"); for (const d of drift) L.push(`  ⚠ ${d.host}: drop ${d.filter}`); }
-else L.push(`DRIFT: none — all tags still beat their filters ✓${fleetRan ? "" : " (no checkable tags)"}`);
+else if (drift.length) { L.push(`DRIFT (${driftScope}) — claimed, but the fleet now BLOCKS (retag):`); for (const d of drift) L.push(`  ⚠ ${d.host}: drop ${d.filter}`); }
+else L.push(`DRIFT: none in this week's slice (${driftScope}) ✓  — rotates full coverage ~${driftInfo.slices} wk; full sweep on demand: drift-check.mjs`);
 L.push("");
 L.push(leaks.length ? `CLOAK: ⚠ ${leaks.length} /wisp/ LEAK(S): ${leaks.map((x) => x.host).join(", ")}` : "CLOAK: 0 /wisp/ leaks on Linewize fronts ✓");
 L.push("");
@@ -272,9 +302,13 @@ function buildEmbed() {
     ? thin.map((r) => `${r.count === 0 ? "🔴" : "🟡"} **${r.label}** — ${r.count} link${r.count === 1 ? "" : "s"}`).join("\n")
     : `✓ every priority filter has ≥${MIN} live links`;
   f.push({ name: "Thin / missing", value: thinV.slice(0, 1024) });
-  const driftV = !DO_FLEET || !FLEET_KEY ? "_(drift pass skipped)_" : (drift.length ? drift.map((d) => `⚠ \`${d.host}\` — drop ${d.filter}`).join("\n") : "✓ no stale tags");
+  const driftV = !DO_FLEET || !FLEET_KEY
+    ? "_(drift pass skipped)_"
+    : (drift.length
+        ? drift.map((d) => `⚠ \`${d.host}\` — drop ${d.filter}`).join("\n")
+        : `✓ no stale tags _(slice ${driftInfo.slice + 1}/${driftInfo.slices}, ${driftInfo.checked}/${driftInfo.total} links)_`);
   const cloakV = leaks.length ? `⚠ leaks: ${leaks.map((x) => x.host).join(", ")}` : "✓ no /wisp/ leaks";
-  f.push({ name: "Drift & cloak", value: `${driftV}\n\n**Cloak:** ${cloakV}`.slice(0, 1024) });
+  f.push({ name: "Drift & cloak", value: `**Drift:** ${driftV}\n\n**Cloak:** ${cloakV}`.slice(0, 1024) });
   f.push({ name: "Suggested actions", value: actions.map((a) => `• ${a}`).join("\n").slice(0, 1024) });
   return {
     title: `Weekly coverage digest · ${today}`,
