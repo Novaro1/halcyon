@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly Halcyon link-coverage digest
+
+[Timer]
+# Every Monday 15:00 UTC. Persistent = run on next boot if the box was off at trigger.
+OnCalendar=Mon *-*-* 15:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -76,6 +76,47 @@ node monitor/cloak-check.mjs      # Linewize-proofing: every Linewize-tagged lin
   fronts (the VPS origin + its FreeDNS subs) report `gated` — proof-by-construction, not a
   failure. See [`deploy/OPS.md`](../deploy/OPS.md) for how to rebuild a leaking front.
 
+## Weekly coverage digest (link-automation Phase 1)
+
+A **read-only** weekly report of the link fleet's health — the "what links do we have
+/ which filters are thin" audit, done automatically so you don't have to ask. It makes
+**no changes to the gate** (no adds, no retags): it only reports. Creating/verifying/
+adding new fronts is a separate Phase 2, deliberately kept out of this so the weekly
+run has zero blast radius.
+
+```bash
+node monitor/coverage-digest.mjs              # render + post to COVERAGE_WEBHOOK
+node monitor/coverage-digest.mjs --no-post    # print only (no Discord)
+node monitor/coverage-digest.mjs --no-fleet   # skip the drift pass (fast)
+node monitor/coverage-digest.mjs --min 3      # thin threshold (default 2)
+node monitor/coverage-digest.mjs --json       # also emit machine-readable JSON
+```
+
+Each run reports: **coverage** (live links per filter, with thin/missing priority
+filters flagged), **liveness** (dead links don't count toward coverage), **drift**
+(a tag the Filter Fleet now says is BLOCKED → retag), **cloak** (any Linewize front
+leaking a literal `/wisp/`), and a short **suggested-actions** list. It runs anywhere:
+fleet verdicts come from the hosted Filter Fleet Cloud Run API, links from the gate API.
+
+Extra `monitor.env` keys it uses (beyond the ones above):
+
+```
+FLEET_URL=https://filter-fleet-947011626629.us-central1.run.app
+FLEET_KEY=<a dedicated Filter Fleet x-api-key>   # drift pass is skipped if unset
+COVERAGE_WEBHOOK=<webhook URL of a staff coverage channel>
+COVERAGE_MIN=2                                    # thin threshold (optional)
+```
+
+Scheduled weekly by its own systemd **timer** (not the always-on monitor service):
+
+```bash
+sudo cp ~/halcyon/monitor/halcyon-coverage@.service /etc/systemd/system/
+sudo cp ~/halcyon/monitor/halcyon-coverage@.timer   /etc/systemd/system/
+sudo systemctl enable --now halcyon-coverage@$USER.timer
+systemctl list-timers halcyon-coverage@$USER.timer   # confirm next run
+# one-shot now (also posts): sudo systemctl start halcyon-coverage@$USER.service
+```
+
 ## Deploy on a GCE e2-micro (free tier)
 
 Create the VM (free-tier: `e2-micro`, `pd-standard` ≤30GB, in `us-west1`/`us-central1`/`us-east1`):

@@ -1,0 +1,11 @@
+[Unit]
+Description=Halcyon weekly link-coverage digest (report-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/%i/halcyon/monitor
+ExecStart=/usr/bin/node /home/%i/halcyon/monitor/coverage-digest.mjs
+# Config/secrets (chmod 600) live here, not in the unit — see monitor/README.md:
+EnvironmentFile=/home/%i/halcyon/monitor/monitor.env
