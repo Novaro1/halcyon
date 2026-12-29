@@ -1,0 +1,10 @@
+{
+  "name": "halcyon-mint",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Halcyon link-automation Phase 2 — on-demand mint+verify of a new cloaked front (isolated from the proxy app's deps on purpose).",
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}
