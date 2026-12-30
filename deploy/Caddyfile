@@ -25,6 +25,27 @@ cdn.halcyoncentral.com, cdn.studybuddy.website {
 	reverse_proxy relay:8080
 }
 
+# Halcyon Checker — the public filter-checker. DNS for this host lives at
+# Namecheap (A -> this box); Caddy terminates TLS here and reverse-proxies to
+# the Cloudflare Worker (halcyon-checker.clarity-hq.workers.dev). Host-specific,
+# so it wins over the :443 catch-all. Two things make the Worker-behind-a-proxy
+# behave: (1) we forward the real client IP in X-Halcyon-Client-IP guarded by a
+# shared secret the Worker checks, so its per-IP rate-limit buckets stay
+# per-visitor instead of collapsing onto this box's IP; (2) we rewrite any
+# Location redirect off the workers.dev origin so visitors never see it.
+check.halcyoncentral.com {
+	tls {
+		issuer acme
+		issuer zerossl {$ZEROSSL_API_KEY}
+	}
+	reverse_proxy https://halcyon-checker.clarity-hq.workers.dev {
+		header_up Host halcyon-checker.clarity-hq.workers.dev
+		header_up X-Halcyon-Client-IP {http.request.remote.host}
+		header_up X-Halcyon-Proxy-Secret {$CHECKER_PROXY_SECRET}
+		header_down Location "https://halcyon-checker\.clarity-hq\.workers\.dev" "https://check.halcyoncentral.com"
+	}
+}
+
 # Redirect plain HTTP to HTTPS for any host (ACME challenges still handled).
 :80 {
 	redir https://{host}{uri} permanent
