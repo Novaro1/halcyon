@@ -149,6 +149,14 @@ const CHECK_CHANNEL_ID = process.env.CHECK_CHANNEL_ID || "";
 // fleet's own 10-min verdict cache makes repeat checks of the same link free.
 const CHECK_COOLDOWN_MS = Number(process.env.CHECK_COOLDOWN_SEC || 15) * 1000;
 const CHECK_MAX_PER_HOUR = Number(process.env.CHECK_MAX_PER_HOUR || 8);
+// --- /apikey: free developer keys for the public Checker API ---
+// The public checker Worker (check.halcyoncentral.com) runs a keyless per-IP tier
+// for the website + casual use, and a higher per-key tier for developers. Keys are
+// minted by the Worker; this bot asks for one via its admin endpoint (shared secret)
+// and hands it to the member privately. Blank = command disabled.
+const CHECKER_ADMIN_URL = (process.env.CHECKER_ADMIN_URL || "").replace(/\/+$/, ""); // the Worker origin
+const CHECKER_ADMIN_SECRET = process.env.CHECKER_ADMIN_SECRET || "";
+const CHECKER_PUBLIC_URL = (process.env.CHECKER_PUBLIC_URL || CHECKER_ADMIN_URL || "https://check.halcyoncentral.com").replace(/\/+$/, "");
 // Pretty names for the fleet's checker ids.
 const FLEET_NAMES = {
   fortiguard: "FortiGuard", cisco: "Cisco Umbrella", deledao: "Deledao", senso: "Senso",
@@ -604,6 +612,49 @@ async function handleCheckSubmit(i) {
   await i.editReply(result);
 }
 
+// ---- /apikey: mint a free developer key for the public Checker API -----------
+// Replies privately (ephemeral), so the key is never posted where others can see
+// it. Idempotent: returns the member's existing key unless regenerate:true. The
+// Worker holds the key store; we just ask it to issue/return one for this member.
+async function handleApiKey(i) {
+  await i.deferReply({ flags: MessageFlags.Ephemeral });
+  if (!CHECKER_ADMIN_URL || !CHECKER_ADMIN_SECRET) {
+    return i.editReply("⚠️ The API-key service isn't set up yet — check back soon.");
+  }
+  const regenerate = i.options.getBoolean("regenerate") || false;
+  let res;
+  try {
+    const r = await fetch(`${CHECKER_ADMIN_URL}/admin/issue-key`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-admin-secret": CHECKER_ADMIN_SECRET },
+      body: JSON.stringify({ discordId: i.user.id, discordTag: i.user.tag, regenerate }),
+      signal: AbortSignal.timeout(15000),
+    });
+    res = await r.json().catch(() => ({}));
+    if (!r.ok || !res.key) throw new Error(res.error || `HTTP ${r.status}`);
+  } catch (e) {
+    return i.editReply(`❌ Couldn't issue a key right now: ${e.message}`);
+  }
+
+  const intro = res.existing && !regenerate
+    ? "Here's your existing API key. Run `/apikey regenerate:true` to replace it."
+    : regenerate
+      ? "Here's your new API key — your old one has been revoked."
+      : "Here's your new API key — store it somewhere safe.";
+
+  const embed = new EmbedBuilder()
+    .setColor(BRAND)
+    .setTitle("🔑 Your Halcyon Checker API key")
+    .setDescription(
+      `${intro}\n\n\`\`\`\n${res.key}\n\`\`\`\n` +
+        "Send it as an `x-api-key` header (or `?key=`) for higher rate limits:\n" +
+        `\`\`\`\ncurl "${CHECKER_PUBLIC_URL}/api/check?url=example.com" \\\n  -H "x-api-key: ${res.key}"\n\`\`\`\n` +
+        `Keyless calls still work — a key just raises your limit. Full docs: ${CHECKER_PUBLIC_URL}/api`
+    )
+    .setFooter({ text: "Keep this private — it's tied to your account and revocable." });
+  await i.editReply({ embeds: [embed] });
+}
+
 // The auto-updating #status board, with the Check-a-link button.
 let statusMessage = null;
 const monitor = new StatusMonitor({ confirmThreshold: STATUS_CONFIRM });
@@ -879,6 +930,12 @@ const commands = [
   // for the people the monitor's outage ping already pulled in. Does NOT re-ping
   // the role by default (the alert already did); set ping:true for a big one.
   new SlashCommandBuilder()
+    .setName("apikey")
+    .setDescription("Get your free Halcyon Checker API key (for developers)")
+    .addBooleanOption((o) =>
+      o.setName("regenerate").setDescription("Replace your existing key with a new one").setRequired(false)
+    ),
+  new SlashCommandBuilder()
     .setName("incident")
     .setDescription("Post a brief incident explanation to #status-alerts (staff)")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
@@ -954,6 +1011,12 @@ client.once("ready", async () => {
           (CHECK_CHANNEL_ID ? `, channel ${CHECK_CHANNEL_ID}` : ", any channel") +
           `, ${CHECK_MAX_PER_HOUR}/user/hr`
       : "[check] /check disabled — set FLEET_URL + FLEET_KEY"
+  );
+
+  console.log(
+    CHECKER_ADMIN_URL && CHECKER_ADMIN_SECRET
+      ? `[apikey] /apikey live → ${CHECKER_ADMIN_URL}/admin/issue-key`
+      : "[apikey] /apikey disabled — set CHECKER_ADMIN_URL + CHECKER_ADMIN_SECRET"
   );
 
   if (HEARTBEAT_ENABLED && HEARTBEAT_CHANNEL_ID) {
@@ -1409,6 +1472,8 @@ client.on("interactionCreate", async (i) => {
       await i.editReply({ embeds: [embed] });
     } else if (i.commandName === "check") {
       await handleCheck(i);
+    } else if (i.commandName === "apikey") {
+      await handleApiKey(i);
     } else if (i.commandName === "byod") {
       if (i.options.getSubcommand() === "add") await handleByodAdd(i);
     } else if (i.commandName === "dispenser") {
