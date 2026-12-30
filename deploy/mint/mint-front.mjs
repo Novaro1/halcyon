@@ -46,7 +46,7 @@ const sh = (cmd) => execSync(cmd, { stdio: ["ignore", "pipe", "pipe"], encoding:
 const FILTERS = [ // [label, checker, priority]
   ["GoGuardian","goguardian",true],["Lightspeed","lightspeed",true],["Securly","securly",true],
   ["Linewize","linewize",true],["Cisco Umbrella","cisco",true],["Deledao","deledao",true],
-  ["Senso Cloud","senso",true],["Blocksi Web","blocksi-web",true],["Blocksi AI","blocksi-ai",true],
+  ["Senso Cloud","senso",true],["Blocksi","blocksi",true],
   ["FortiGuard","fortiguard",true],["iBoss","iboss",false],["LanSchool","lanschool",false],
   ["Aristotle","aristotle",false],["CleanBrowsing","cleanbrowsing",false],
 ];

@@ -11,7 +11,7 @@ const checkers = [
   ["GoGuardian","goguardian.js",m=>m.goguardian,30000],["Lightspeed","lightspeed.js",m=>m.lightspeed,20000],
   ["Securly","securly.js",m=>m.securly,20000],["Linewize","linewize.js",m=>m.linewize,20000],
   ["Cisco Umbrella","cisco.js",m=>m.cisco,20000],["iBoss","iboss.js",m=>m.iboss,20000],
-  ["Blocksi Web","blocksi.js",m=>m.blocksiStandard,20000],["Blocksi AI","blocksi.js",m=>m.blocksiAI,20000],
+  ["Blocksi","blocksi.js",m=>m.blocksiAI,20000],["Blocksi Web","blocksi.js",m=>m.blocksiStandard,20000],["Blocksi AI","blocksi.js",m=>m.blocksiAiOnly,20000],
   ["Senso Cloud","senso.js",m=>m.sensocloud,20000],["Deledao","deledao.js",m=>m.deledao,20000],
   ["FortiGuard","fortiguard.js",m=>m.fortiguard,20000],["LanSchool","lanschool.js",m=>m.lanschool,20000],
   ["Aristotle","aristotle.js",m=>m.aristotlek12,20000],

@@ -62,7 +62,7 @@ const writeLedger = (l) => writeFileSync(LEDGER, JSON.stringify(l, null, 2));
 const FILTERS = [
   ["Securly","securly",true],["GoGuardian","goguardian",true],["Lightspeed","lightspeed",true],
   ["Linewize","linewize",true],["Cisco Umbrella","cisco",true],["Deledao","deledao",true],
-  ["Senso Cloud","senso",true],["Blocksi Web","blocksi-web",true],["Blocksi AI","blocksi-ai",true],
+  ["Senso Cloud","senso",true],["Blocksi","blocksi",true],
   ["FortiGuard","fortiguard",true],["iBoss","iboss",false],["LanSchool","lanschool",false],
   ["Aristotle","aristotle",false],["CleanBrowsing","cleanbrowsing",false],
 ];

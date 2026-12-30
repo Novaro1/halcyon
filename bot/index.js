@@ -152,7 +152,7 @@ const CHECK_MAX_PER_HOUR = Number(process.env.CHECK_MAX_PER_HOUR || 8);
 // Pretty names for the fleet's checker ids.
 const FLEET_NAMES = {
   fortiguard: "FortiGuard", cisco: "Cisco Umbrella", deledao: "Deledao", senso: "Senso",
-  "blocksi-web": "Blocksi", "blocksi-ai": "Blocksi AI", goguardian: "GoGuardian",
+  blocksi: "Blocksi", "blocksi-web": "Blocksi (DB)", "blocksi-ai": "Blocksi (AI)", goguardian: "GoGuardian",
   lightspeed: "Lightspeed", securly: "Securly", linewize: "Linewize", paloalto: "Palo Alto",
   iboss: "iBoss", lanschool: "LanSchool", aristotle: "AristotleK12",
 };

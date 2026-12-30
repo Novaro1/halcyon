@@ -55,6 +55,7 @@ const FILTERS = [
   ["deledao",          "Deledao",           "deledao",          true],
   ["sensocloud",       "Senso Cloud",       "senso",            true],
   ["senso",            "Senso Cloud",       "senso",            true],
+  ["blocksi",          "Blocksi",           "blocksi",          true],
   ["blocksiweb",       "Blocksi Web",       "blocksi-web",      true],
   ["blocksiai",        "Blocksi AI",        "blocksi-ai",       true],
   ["fortiguard",       "FortiGuard",        "fortiguard",       true],
@@ -67,7 +68,6 @@ const FILTERS = [
   ["adguardfamily",    "AdGuard Family",    "adguard-family",   false],
   ["opendnsfamily",    "OpenDNS Family",    "opendns-family",   false],
   // display-only (no fleet checker): counted for coverage, never drift-verified
-  ["blocksi",          "Blocksi (generic)", null,              false],
   ["goguardianai",     "GoGuardian AI",     null,              false],
   ["paloalto",         "Palo Alto",         null,              false],
   ["smoothwall",       "Smoothwall",        null,              false],
