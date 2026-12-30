@@ -56,8 +56,11 @@ const FILTERS = [
   ["sensocloud",       "Senso Cloud",       "senso",            true],
   ["senso",            "Senso Cloud",       "senso",            true],
   ["blocksi",          "Blocksi",           "blocksi",          true],
-  ["blocksiweb",       "Blocksi Web",       "blocksi-web",      true],
-  ["blocksiai",        "Blocksi AI",        "blocksi-ai",       true],
+  // per-layer detail tags: still mapped for any legacy/straggler tags, but NOT
+  // coverage targets (gate uses the single "Blocksi" badge) → priority false so
+  // they're never flagged thin/missing.
+  ["blocksiweb",       "Blocksi Web",       "blocksi-web",      false],
+  ["blocksiai",        "Blocksi AI",        "blocksi-ai",       false],
   ["fortiguard",       "FortiGuard",        "fortiguard",       true],
   ["iboss",            "iBoss",             "iboss",            false],
   ["lanschool",        "LanSchool",         "lanschool",        false],
