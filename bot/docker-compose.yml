@@ -48,6 +48,12 @@ services:
       CHECK_CHANNEL_ID: ${CHECK_CHANNEL_ID:-}
       CHECK_COOLDOWN_SEC: ${CHECK_COOLDOWN_SEC:-15}
       CHECK_MAX_PER_HOUR: ${CHECK_MAX_PER_HOUR:-8}
+      # --- /apikey (Halcyon Checker developer API keys) ---
+      # The public Checker Worker's origin + shared admin secret; /apikey POSTs here
+      # to mint a free dev key for the member. CHECKER_PUBLIC_URL is shown in the embed.
+      CHECKER_ADMIN_URL: ${CHECKER_ADMIN_URL:-}
+      CHECKER_ADMIN_SECRET: ${CHECKER_ADMIN_SECRET:-}
+      CHECKER_PUBLIC_URL: ${CHECKER_PUBLIC_URL:-}
       # --- weekly heartbeat (community check-in; defaults to the #status channel) ---
       HEARTBEAT_CHANNEL_ID: ${HEARTBEAT_CHANNEL_ID:-}
       HEARTBEAT_DAY: ${HEARTBEAT_DAY:-0}
