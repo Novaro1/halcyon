@@ -1,0 +1,51 @@
+# Halcyon Public Checker — a thin Cloudflare Worker gateway in front of the
+# private Filter Fleet. Users hit this Worker (keyless, same-origin); the Worker
+# holds the Fleet URL + a dedicated public key as SECRETS, caches hard at the
+# edge, and rate-limits per IP. The Fleet's URL/key never reach a browser.
+#
+# Deploy:  cd checker && npx wrangler deploy
+# Secrets (NOT in this file — set once with `npx wrangler secret put NAME`):
+#   HALCYON_FLEET_URL         private Cloud Run base URL (e.g. https://filter-fleet-...run.app)
+#   HALCYON_FLEET_PUBLIC_KEY  the dedicated .api-key-public minted on the Fleet
+#   ADMIN_SECRET              shared secret the Discord bot sends to /admin/issue-key
+#                             to mint developer keys (bot env: CHECKER_ADMIN_SECRET)
+#
+# Custom domain: play.halcyoncentral.com is wired via a route / custom-domain
+# binding in the Cloudflare dashboard (or [[routes]] below once the zone is on CF).
+
+name = "halcyon-checker"
+main = "src/worker.js"
+compatibility_date = "2024-11-01"
+
+[vars]
+# Empty = the Fleet's full default run (all non-opt-in checkers, Tier-3 included).
+# To restrict later, set a comma-separated allow-list of checker names.
+PUBLIC_CHECKERS = ""
+# Opt-in / detail / retired checkers are NEVER exposed publicly, whatever a
+# client asks for. The Worker strips these from any ?checker= param.
+BLOCKED_CHECKERS = "blocksi-web,blocksi-ai,zscaler,paloalto,contentkeeper"
+DISCORD_INVITE   = "https://discord.gg/n6AJJASUkd"
+# Edge-cache TTL for verdicts (seconds). Verdicts move slowly; this is what keeps
+# the Fleet's 2,000/day global cap — and the borrowed tenants — from being the
+# bottleneck under public load.
+CACHE_TTL_SEC = "3600"
+# Per-IP rate limits for keyless callers (the website + casual use), counted at
+# the Worker, backed by KV.
+IP_PER_MIN = "15"
+IP_PER_DAY = "150"
+# Per-key limits for developers who grabbed a free key (/apikey in the Discord).
+# Higher than the keyless tier, and attributable/revocable per key.
+KEY_PER_MIN = "60"
+KEY_PER_DAY = "2000"
+
+# KV namespace for per-IP/per-key counters AND the developer-key store
+# (devkey:*, devkey_owner:*). Create with:
+#   npx wrangler kv namespace create RL
+# then paste the returned id here.
+[[kv_namespaces]]
+binding = "RL"
+id = "323ec264484e470e9c84a2fd13766727"
+
+# Static page (the rebranded Halcyon checker UI) served from ./public at "/".
+[assets]
+directory = "./public"

@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcyon Checker — does your link get past the school filter?</title>
+<meta name="description" content="Check any site against 20+ school web filters — GoGuardian, Securly, Lightspeed, Linewize and more. Free, instant, no sign-up.">
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<!-- Share card. Swap /card.png for a Plumage-generated dynamic card later. -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="Halcyon Checker">
+<meta property="og:description" content="Does your link get past the school filter? Check any site against 20+ filters — free.">
+<meta property="og:image" content="https://play.halcyoncentral.com/card.png">
+<meta property="og:url" content="https://play.halcyoncentral.com/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;0,9..144,900;1,9..144,500&family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+  /* Halcyon Brand tokens — dark-only, matched to halcyoncentral.com + play.halcyoncentral.com */
+  :root {
+    --surface:#071310; --surface-raised:#0e1512; --ink:#f4eee1; --muted:#9ba79a; --faint:#66756b;
+    --stroke:rgba(255,250,240,.14); --stroke-soft:rgba(255,250,240,.09); --glass:rgba(255,250,240,.05);
+    --teal:#1fd1a3; --gold:#ffd27a; --copper:#ff8a4c; --blurple:#5865f2;
+    --success:#57f287; --danger:#ff6b6b;
+    --block-bg:#241414; --allow-bg:#102319; --err-bg:#131d18;
+    --grad:linear-gradient(118deg, var(--teal) 0%, var(--gold) 52%, var(--copper) 100%);
+    --font-display:"Fraunces", Georgia, "Times New Roman", serif;
+    --font-body:"Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; font:16px/1.6 var(--font-body); min-height:100vh;
+    background:
+      radial-gradient(1100px 620px at 18% -5%, rgba(31,209,163,.16), transparent 60%),
+      radial-gradient(900px 520px at 105% 12%, rgba(255,138,76,.12), transparent 55%),
+      var(--surface);
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased; padding:30px 28px 80px;
+  }
+  .wrap { max-width:1080px; margin:0 auto; }
+  header { display:flex; align-items:center; gap:16px; margin:12px 0 10px; }
+  .mark { display:block; flex:none; width:clamp(44px,4.4vw,60px); height:auto; animation:markGlow 5s ease-in-out infinite alternate; }
+  @keyframes markGlow {
+    from { filter:drop-shadow(0 4px 14px rgba(31,209,163,.24)); }
+    to   { filter:drop-shadow(0 9px 22px rgba(255,138,76,.28)); }
+  }
+  @media (prefers-reduced-motion:reduce) { .mark { animation:none; } }
+  header h1 {
+    font-family:var(--font-display); font-weight:900; font-size:clamp(34px,4.6vw,52px); line-height:1.05; margin:0; letter-spacing:-.02em;
+    background:var(--grad); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;
+  }
+  .tag { color:var(--muted); margin:4px 0 14px; font-size:clamp(16px,1.5vw,19px); max-width:60ch; }
+  .svc { display:inline-flex; align-items:center; gap:7px; font-size:12.5px; color:var(--muted); margin:0 0 24px; padding:5px 12px; border:1px solid var(--stroke-soft); border-radius:999px; background:var(--glass); }
+  .svc .dot { width:8px; height:8px; border-radius:50%; background:var(--faint); flex:none; }
+  .svc.ok .dot { background:var(--success); box-shadow:0 0 8px color-mix(in srgb, var(--success) 70%, transparent); }
+  .svc.down .dot { background:var(--danger); box-shadow:0 0 8px color-mix(in srgb, var(--danger) 70%, transparent); }
+  .reshead { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
+  .reshead .chips { margin:0; }
+  .ghost { padding:7px 14px; border-radius:999px; border:1px solid var(--stroke); background:var(--glass); color:var(--teal); font:600 13px var(--font-body); cursor:pointer; }
+  .ghost:hover { border-color:var(--teal); }
+  .card {
+    background:var(--surface-raised); border:1px solid var(--stroke-soft); border-radius:16px;
+    padding:clamp(18px,2.2vw,28px); margin-bottom:16px;
+  }
+  form .row { display:flex; gap:10px; }
+  input[type=text] {
+    flex:1; min-width:0; padding:16px 17px; border-radius:14px; border:1px solid var(--stroke);
+    background:var(--surface); color:var(--ink); font:17px var(--font-body);
+  }
+  input[type=text]:focus { outline:none; border-color:var(--teal); box-shadow:0 0 0 3px color-mix(in srgb, var(--teal) 30%, transparent); }
+  button {
+    padding:16px 30px; border-radius:14px; border:0; background:var(--copper); color:#1a0f06;
+    font:700 17px var(--font-body); cursor:pointer; white-space:nowrap;
+  }
+  button:hover { filter:brightness(1.06); }
+  button:disabled { opacity:.6; cursor:default; }
+  #status { min-height:20px; color:var(--muted); font-size:14px; margin:4px 2px 12px; }
+  #status.err { color:var(--danger); }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .chip { border-radius:999px; padding:5px 14px; font-size:14px; border:1px solid var(--stroke); background:var(--surface-raised); }
+  .chip b { font-size:16px; }
+  .c-block { background:var(--block-bg); border-color:color-mix(in srgb, var(--danger) 40%, var(--stroke)); color:var(--danger); }
+  .c-allow { background:var(--allow-bg); border-color:color-mix(in srgb, var(--success) 40%, var(--stroke)); color:var(--success); }
+  .c-err { background:var(--err-bg); border-color:var(--stroke); color:var(--faint); }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  th,td { text-align:left; padding:10px 10px; border-bottom:1px solid var(--stroke); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  td.v { font-weight:700; white-space:nowrap; }
+  .v-blocked { color:var(--danger); } .v-allowed { color:var(--success); } .v-error { color:var(--faint); }
+  .note { color:var(--muted); font-size:13px; }
+  .cta {
+    background:linear-gradient(118deg, color-mix(in srgb, var(--teal) 16%, transparent) 0%, color-mix(in srgb, var(--gold) 14%, transparent) 52%, color-mix(in srgb, var(--copper) 16%, transparent) 100%);
+    border:1px solid color-mix(in srgb, var(--teal) 45%, var(--stroke)); border-radius:24px; padding:22px; margin-top:20px; text-align:center;
+  }
+  .cta h2 { font-family:var(--font-display); font-weight:700; margin:0 0 6px; font-size:22px; line-height:1.2; }
+  .cta p { margin:0 0 16px; color:var(--muted); }
+  .cta a {
+    display:inline-block; padding:13px 26px; border-radius:14px; background:var(--blurple); color:#fff;
+    font-weight:700; text-decoration:none;
+  }
+  .cta a:hover { filter:brightness(1.07); }
+  details { margin-top:6px; }
+  summary { cursor:pointer; color:var(--teal); font-size:14px; }
+  .flist { columns:2; column-gap:22px; margin-top:10px; font-size:13.5px; color:var(--muted); }
+  .flist span { display:block; break-inside:avoid; padding:2px 0; }
+  .foot { color:var(--faint); font-size:12.5px; max-width:1080px; margin:14px auto 0; }
+  /* --- site shell: nav, ecosystem strip, footer --- */
+  .nav { display:flex; align-items:center; justify-content:space-between; gap:12px; max-width:1080px; margin:0 auto 26px; }
+  .nav .brand { display:flex; align-items:center; gap:9px; text-decoration:none; color:var(--ink); }
+  .nav .brand span { font-family:var(--font-display); font-weight:900; font-size:20px; }
+  .navlinks { display:flex; align-items:center; gap:16px; font-size:14.5px; }
+  .navlinks a { color:var(--muted); text-decoration:none; }
+  .navlinks a:hover { color:var(--ink); }
+  .navlinks a.active { color:var(--ink); font-weight:600; }
+  .navlinks a.nav-dc { background:var(--blurple); color:#fff; padding:7px 14px; border-radius:999px; font-weight:600; }
+  .navlinks a.nav-dc:hover { filter:brightness(1.08); }
+  .more { margin-top:32px; }
+  .more > h2 { font-family:var(--font-display); font-weight:700; font-size:18px; margin:0 0 12px; }
+  .more-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  .more-card { display:block; background:var(--surface-raised); border:1px solid var(--stroke-soft); border-radius:14px; padding:16px; text-decoration:none; color:var(--ink); transition:border-color .15s; }
+  .more-card:hover { border-color:var(--teal); }
+  .more-card b { display:block; margin:0 0 4px; font-size:15px; }
+  .more-card span { color:var(--muted); font-size:13px; }
+  .site-foot { max-width:1080px; margin:42px auto 0; padding-top:22px; border-top:1px solid var(--stroke); display:flex; flex-wrap:wrap; gap:24px 40px; justify-content:space-between; }
+  .site-foot .fbrow { display:flex; align-items:center; gap:8px; font-family:var(--font-display); font-weight:900; font-size:18px; }
+  .site-foot .fb p { color:var(--muted); font-size:13px; margin:7px 0 0; max-width:240px; }
+  .fcols { display:flex; gap:44px; }
+  .fcols div { display:flex; flex-direction:column; gap:7px; font-size:14px; }
+  .fcols b { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; margin-bottom:2px; }
+  .fcols a { color:var(--ink); text-decoration:none; }
+  .fcols a:hover { color:var(--teal); }
+  @media (max-width:560px) {
+    .nav .brand span { font-size:18px; }
+    .navlinks { gap:12px; font-size:13.5px; }
+    .more-grid { grid-template-columns:1fr; }
+    .site-foot { flex-direction:column; gap:22px; }
+  }
+  .examples { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:14px; font-size:13.5px; color:var(--muted); }
+  .ex { padding:5px 13px; border-radius:999px; border:1px solid var(--stroke); background:var(--surface); color:var(--teal); font:600 13px var(--font-body); cursor:pointer; }
+  .ex:hover { border-color:var(--teal); }
+  .how { color:var(--faint); font-size:14px; margin:0 2px 2px; line-height:1.7; }
+  .how[hidden] { display:none; }
+  .how b { color:var(--muted); font-weight:700; }
+  @media (max-width:560px) {
+    form .row { flex-direction:column; }
+    #go { width:100%; }
+    .flist { columns:1; }
+  }
+</style>
+</head>
+<body>
+<nav class="nav">
+  <a class="brand" href="https://halcyoncentral.com/"><img src="/mark.svg" width="28" height="28" alt=""><span>Halcyon</span></a>
+  <div class="navlinks">
+    <a href="https://halcyoncentral.com/">Home</a>
+    <a class="active" href="/">Checker</a>
+    <a href="/api">API</a>
+    <a class="nav-dc" href="https://discord.gg/n6AJJASUkd" target="_blank" rel="noopener">Discord</a>
+  </div>
+</nav>
+<div class="wrap">
+  <header>
+    <img class="mark" src="/mark.svg" width="48" height="48" alt="Halcyon">
+    <h1>Halcyon Checker</h1>
+  </header>
+  <p class="tag">Will your link get past the school filter? Free, instant, no sign-up.</p>
+  <div class="svc" id="svc" hidden><span class="dot"></span><span id="svctext">Checking status…</span></div>
+
+  <div class="card">
+    <form id="f">
+      <div class="row">
+        <input type="text" id="url" placeholder="youtube.com   or   https://my-proxy.example/" autofocus spellcheck="false" autocomplete="off">
+        <button id="go" type="submit">Check</button>
+      </div>
+    </form>
+    <div class="examples">Try:
+      <button type="button" class="ex" data-d="youtube.com">youtube.com</button>
+      <button type="button" class="ex" data-d="discord.com">discord.com</button>
+      <button type="button" class="ex" data-d="1v1.lol">1v1.lol</button>
+      <button type="button" class="ex" data-d="crazygames.com">crazygames.com</button>
+    </div>
+    <details id="whichbox"><summary>Which filters does it check?</summary><div class="flist" id="flist"></div></details>
+  </div>
+
+  <p class="how" id="how">Paste a link → checked against <b id="ncheck2">16</b> real school filters → see what gets through.</p>
+
+  <div id="status"></div>
+  <div id="out"></div>
+
+  <div class="cta" id="cta" hidden>
+    <h2>Want links that actually get past <em>your</em> filter?</h2>
+    <p>Halcyon keeps a fresh set of working mirrors (and a pile of games) — free, members only.</p>
+    <a href="https://discord.gg/n6AJJASUkd" target="_blank" rel="noopener">Join Halcyon on Discord →</a>
+  </div>
+
+  <section class="more">
+    <h2>More from Halcyon</h2>
+    <div class="more-grid">
+      <a class="more-card" href="https://discord.gg/n6AJJASUkd" target="_blank" rel="noopener">
+        <b>Working links</b><span>Fresh mirrors that beat your filter.</span>
+      </a>
+      <a class="more-card" href="https://discord.gg/n6AJJASUkd" target="_blank" rel="noopener">
+        <b>1,200+ games</b><span>Unblocked, in your browser.</span>
+      </a>
+      <a class="more-card" href="https://halcyoncentral.com/">
+        <b>What is Halcyon?</b><span>The unblocker that keeps working.</span>
+      </a>
+    </div>
+  </section>
+</div>
+
+<footer class="site-foot">
+  <div class="fb">
+    <div class="fbrow"><img src="/mark.svg" width="24" height="24" alt=""> Halcyon</div>
+    <p>The web unblocker that keeps working.</p>
+  </div>
+  <div class="fcols">
+    <div><b>Halcyon</b><a href="https://halcyoncentral.com/">Home</a><a href="/">Checker</a><a href="/api">API</a></div>
+    <div><b>Community</b><a href="https://discord.gg/n6AJJASUkd" target="_blank" rel="noopener">Discord</a><a href="https://github.com/Novaro1/halcyon" target="_blank" rel="noopener">Source</a></div>
+  </div>
+</footer>
+<p class="foot">Verdicts are a live snapshot — tenant-backed filters can flip when a district changes policy. Halcyon doesn't store what you check.</p>
+<p class="foot">Halcyon Checker is an independent tool and is not affiliated with or endorsed by any filter vendor listed.</p>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+let lastTarget = "";
+
+// Honest relative time from the Fleet's queriedAt — reflects the real run time
+// even when the result came from cache, so a shared link reads "8m ago" not "now".
+function relTime(iso) {
+  const t = Date.parse(iso);
+  if (!t) return "";
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 45) return "just now";
+  const m = Math.round(s / 60);
+  if (m < 60) return m + "m ago";
+  const h = Math.round(m / 60);
+  if (h < 24) return h + "h ago";
+  return Math.round(h / 24) + "d ago";
+}
+
+// Service status badge, driven by the Fleet's /api/health (cached at the edge).
+async function checkHealth() {
+  const svc = $("svc"), txt = $("svctext");
+  try {
+    const r = await fetch("/api/health");
+    const j = await r.json();
+    if (j.ok) { svc.className = "svc ok"; txt.textContent = "All systems operational"; }
+    else { svc.className = "svc down"; txt.textContent = "Some checkers degraded"; }
+  } catch { svc.className = "svc down"; txt.textContent = "Status unavailable"; }
+  svc.hidden = false;
+}
+
+// Copy a deep link that re-runs this exact check — e.g. to paste in Discord.
+function copyResultLink(e) {
+  const btn = e.currentTarget;
+  const link = location.origin + location.pathname + "?url=" + encodeURIComponent(lastTarget);
+  navigator.clipboard.writeText(link).then(() => {
+    btn.textContent = "Live link copied";
+    setTimeout(() => { btn.textContent = "Share live results"; }, 1600);
+  }).catch(() => { btn.textContent = "Copy failed"; });
+}
+
+async function loadCheckers() {
+  try {
+    const r = await fetch("/api/checkers");
+    const j = await r.json();
+    // Only the checkers the public endpoint actually runs (the default set) —
+    // excludes opt-in/detail (blocksi-web/ai, zscaler, paloalto) and retired.
+    const list = (j.checkers || []).filter((c) => c.inDefault);
+    if (list.length) {
+      const n = list.length + "";
+      for (const id of ["ncheck", "ncheck2"]) { const el = $(id); if (el) el.textContent = n; }
+    }
+    $("flist").innerHTML = list.map((c) => '<span>' + esc(c.name) + '</span>').join("");
+  } catch (e) { /* non-fatal: the count just stays "20+" */ }
+}
+
+async function check(ev) {
+  ev.preventDefault();
+  const raw = $("url").value.trim();
+  const status = $("status");
+  status.className = "";
+  if (!raw) { status.textContent = "Type a website first — e.g. youtube.com"; status.className = "err"; return; }
+  $("go").disabled = true; $("go").textContent = "Checking…";
+  status.textContent = "Checking filters…";
+  $("out").innerHTML = ""; $("cta").hidden = true;
+  const how = $("how"); if (how) how.hidden = true;
+  try {
+    const r = await fetch("/api/check?url=" + encodeURIComponent(raw));
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    lastTarget = j.target || raw;
+    render(j);
+    const when = relTime(j.queriedAt);
+    status.textContent = "Checked " + lastTarget + (when ? " · " + when : "");
+    $("cta").hidden = false;
+  } catch (e) {
+    status.textContent = e.message;
+    status.className = "err";
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Check";
+  }
+}
+
+function render(j) {
+  const s = j.summary || {};
+  const chips = '<div class="chips">' +
+    '<span class="chip c-block"><b>' + (s.blocked || 0) + "</b> block</span>" +
+    '<span class="chip c-allow"><b>' + (s.allowed || 0) + "</b> allow</span>" +
+    (s.errors ? '<span class="chip c-err"><b>' + s.errors + "</b> errored</span>" : "") +
+    '<span class="chip"><b>' + (s.total || 0) + "</b> checked</span></div>";
+  let h = '<div class="reshead">' + chips + '<button type="button" class="ghost" id="copylink">Share live results</button></div>';
+  h += '<div class="card" style="padding:4px 0"><table><tr><th>Filter</th><th>Verdict</th><th>Category</th></tr>';
+  for (const r of (j.results || [])) {
+    let verdict, vcls;
+    if (!r.ok) { verdict = "UNKNOWN"; vcls = "v-error"; }
+    else if (r.blocked) { verdict = "BLOCKED"; vcls = "v-blocked"; }
+    else { verdict = "ALLOWED"; vcls = "v-allowed"; }
+    h += "<tr><td><b>" + esc(r.checker) + "</b></td>" +
+      '<td class="v ' + vcls + '">' + verdict + "</td>" +
+      "<td>" + (r.ok ? esc(r.category || "—") : '<span class="note">' + esc(r.error || "no response") + "</span>") + "</td></tr>";
+  }
+  h += "</table></div>";
+  $("out").innerHTML = h;
+  const cl = $("copylink");
+  if (cl) cl.addEventListener("click", copyResultLink);
+}
+
+$("f").addEventListener("submit", check);
+document.querySelectorAll(".ex").forEach((b) => b.addEventListener("click", () => {
+  $("url").value = b.dataset.d;
+  $("f").requestSubmit();
+}));
+loadCheckers();
+checkHealth();
+// Shareable deep link: /?url=<site> auto-runs the check on load.
+const qUrl = new URLSearchParams(location.search).get("url");
+if (qUrl) { $("url").value = qUrl; $("f").requestSubmit(); }
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Wrangler build/runtime cache and local Miniflare state
+.wrangler/
+node_modules/
+
+# Local dev secrets — NEVER commit (Fleet URL/key, admin + proxy secrets live
+# only as `wrangler secret put` values). Set these per-dev in .dev.vars.
+.dev.vars
+.env
+.env.*

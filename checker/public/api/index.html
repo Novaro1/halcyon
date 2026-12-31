@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcyon Checker API — query school web filters over HTTP</title>
+<meta name="description" content="Free public API to check any site against 16 real school web filters — GoGuardian, Securly, Lightspeed, FortiGuard and more. No key, no sign-up, CORS-open.">
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Halcyon Checker API">
+<meta property="og:description" content="Query 16 real school web filters over HTTP — free, no key, no sign-up.">
+<meta property="og:url" content="https://check.halcyoncentral.com/api">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;0,9..144,900;1,9..144,500&family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+  /* Halcyon Brand tokens — dark-only, matched to the checker + halcyoncentral.com */
+  :root {
+    --surface:#071310; --surface-raised:#0e1512; --ink:#f4eee1; --muted:#9ba79a; --faint:#66756b;
+    --stroke:rgba(255,250,240,.14); --stroke-soft:rgba(255,250,240,.09); --glass:rgba(255,250,240,.05);
+    --teal:#1fd1a3; --gold:#ffd27a; --copper:#ff8a4c; --blurple:#5865f2;
+    --success:#57f287; --danger:#ff6b6b;
+    --grad:linear-gradient(118deg, var(--teal) 0%, var(--gold) 52%, var(--copper) 100%);
+    --font-display:"Fraunces", Georgia, "Times New Roman", serif;
+    --font-body:"Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; font:16px/1.6 var(--font-body); min-height:100vh;
+    background:
+      radial-gradient(1100px 620px at 18% -5%, rgba(31,209,163,.16), transparent 60%),
+      radial-gradient(900px 520px at 105% 12%, rgba(255,138,76,.12), transparent 55%),
+      var(--surface);
+    color:var(--ink); -webkit-font-smoothing:antialiased; padding:30px 28px 80px;
+  }
+  .wrap { max-width:1080px; margin:0 auto; }
+  a { color:var(--teal); }
+  /* nav */
+  .nav { display:flex; align-items:center; justify-content:space-between; gap:12px; max-width:1080px; margin:0 auto 26px; }
+  .nav .brand { display:flex; align-items:center; gap:9px; text-decoration:none; color:var(--ink); }
+  .nav .brand span { font-family:var(--font-display); font-weight:900; font-size:20px; }
+  .navlinks { display:flex; align-items:center; gap:16px; font-size:14.5px; }
+  .navlinks a { color:var(--muted); text-decoration:none; }
+  .navlinks a:hover { color:var(--ink); }
+  .navlinks a.active { color:var(--ink); font-weight:600; }
+  .navlinks a.nav-dc { background:var(--blurple); color:#fff; padding:7px 14px; border-radius:999px; font-weight:600; }
+  /* hero */
+  header { display:flex; align-items:center; gap:16px; margin:12px 0 10px; }
+  .mark { display:block; flex:none; width:clamp(44px,4.4vw,60px); height:auto; }
+  header h1 {
+    font-family:var(--font-display); font-weight:900; font-size:clamp(34px,4.6vw,52px); line-height:1.05; margin:0; letter-spacing:-.02em;
+    background:var(--grad); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;
+  }
+  .tag { color:var(--muted); margin:4px 0 22px; font-size:clamp(16px,1.5vw,19px); max-width:64ch; }
+  .pills { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 30px; }
+  .pill { font-size:12.5px; color:var(--muted); padding:5px 12px; border:1px solid var(--stroke-soft); border-radius:999px; background:var(--glass); }
+  .pill b { color:var(--ink); }
+  /* sections */
+  h2 { font-family:var(--font-display); font-weight:700; font-size:22px; margin:34px 0 12px; }
+  p.lead { color:var(--muted); max-width:70ch; }
+  /* endpoint card */
+  .ep { background:var(--surface-raised); border:1px solid var(--stroke-soft); border-radius:16px; padding:clamp(18px,2.2vw,26px); margin:0 0 18px; }
+  .ep .sig { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .m { font:700 11px var(--font-body); letter-spacing:.06em; padding:3px 9px; border-radius:6px; background:color-mix(in srgb, var(--teal) 20%, transparent); color:var(--teal); }
+  .path { font:600 15px var(--mono); color:var(--ink); word-break:break-all; }
+  .ep p { color:var(--muted); margin:10px 0 0; }
+  /* code */
+  pre { background:#060d0b; border:1px solid var(--stroke-soft); border-radius:12px; padding:14px 16px; overflow-x:auto; margin:14px 0 0; }
+  code { font:13px/1.65 var(--mono); color:var(--ink); }
+  code .c { color:var(--teal); } code .s { color:var(--gold); } code .p { color:var(--muted); }
+  :not(pre) > code { background:var(--glass); border:1px solid var(--stroke-soft); border-radius:6px; padding:1px 6px; font-size:13px; }
+  /* tables */
+  table { width:100%; border-collapse:collapse; font-size:14.5px; margin-top:14px; }
+  th,td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--stroke-soft); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  td code { color:var(--teal); font-size:13px; }
+  td .req { color:var(--copper); font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; }
+  td .opt { color:var(--faint); font-size:11px; text-transform:uppercase; letter-spacing:.05em; }
+  /* footer */
+  .site-foot { max-width:1080px; margin:46px auto 0; padding-top:22px; border-top:1px solid var(--stroke); display:flex; flex-wrap:wrap; gap:24px 40px; justify-content:space-between; }
+  .site-foot .fbrow { display:flex; align-items:center; gap:8px; font-family:var(--font-display); font-weight:900; font-size:18px; }
+  .site-foot .fb p { color:var(--muted); font-size:13px; margin:7px 0 0; max-width:240px; }
+  .fcols { display:flex; gap:44px; }
+  .fcols div { display:flex; flex-direction:column; gap:7px; font-size:14px; }
+  .fcols b { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; margin-bottom:2px; }
+  .fcols a { color:var(--ink); text-decoration:none; }
+  .fcols a:hover { color:var(--teal); }
+  .foot { color:var(--faint); font-size:12.5px; max-width:1080px; margin:14px auto 0; }
+  @media (max-width:560px) {
+    .navlinks { gap:12px; font-size:13.5px; }
+    .site-foot { flex-direction:column; gap:22px; }
+  }
+</style>
+</head>
+<body>
+<nav class="nav">
+  <a class="brand" href="https://halcyoncentral.com/"><img src="/mark.svg" width="28" height="28" alt=""><span>Halcyon</span></a>
+  <div class="navlinks">
+    <a href="https://halcyoncentral.com/">Home</a>
+    <a href="/">Checker</a>
+    <a class="active" href="/api">API</a>
+    <a class="nav-dc" href="https://discord.gg/n6AJJASUkd" target="_blank" rel="noopener">Discord</a>
+  </div>
+</nav>
+
+<div class="wrap">
+  <header>
+    <img class="mark" src="/mark.svg" width="48" height="48" alt="Halcyon">
+    <h1>Checker API</h1>
+  </header>
+  <p class="tag">Query 16 real school web filters over HTTP — the same engine behind the <a href="/">Halcyon Checker</a>. Free, no key, no sign-up.</p>
+  <div class="pills">
+    <span class="pill"><b>Keyless</b> — or a free key for more</span>
+    <span class="pill"><b>CORS</b> enabled (<code>*</code>)</span>
+    <span class="pill"><b>JSON</b> responses</span>
+    <span class="pill"><b>GET</b> only</span>
+  </div>
+
+  <h2>Base URL</h2>
+  <pre><code>https://check.halcyoncentral.com</code></pre>
+  <p class="lead">All endpoints are plain <code>GET</code> requests and return JSON. No key or account is required. Be considerate — results are cached, so repeat checks of the same site are instant and free; please cache on your side too.</p>
+
+  <h2 id="auth">Authentication <span style="color:var(--faint);font-weight:400;font-size:16px;">(optional)</span></h2>
+  <p class="lead">The API works with no key. Anonymous calls are rate-limited per IP, which is fine for the website and light use. For production or higher-volume use, grab a <b>free</b> key and send it with every request to lift your limit:</p>
+  <table>
+    <tr><th></th><th>Rate limit</th><th>How</th></tr>
+    <tr><td><b>Keyless</b></td><td>15/min · 150/day per IP</td><td>Nothing to do.</td></tr>
+    <tr><td><b>With a key</b></td><td>60/min · 2000/day per key</td><td>Run <code>/apikey</code> in the <a href="https://discord.gg/n6AJJASUkd" target="_blank" rel="noopener">Halcyon Discord</a>.</td></tr>
+  </table>
+  <p class="lead">Send the key as an <code>x-api-key</code> header (preferred) or a <code>?key=</code> query param. Keys are free, tied to your Discord account, and revocable — keep yours private.</p>
+  <pre><code><span class="c">curl</span> <span class="s">"https://check.halcyoncentral.com/api/check?url=nordvpn.com"</span> \
+  -H <span class="s">"x-api-key: hc_your_key_here"</span></code></pre>
+
+  <h2>Endpoints</h2>
+
+  <div class="ep">
+    <div class="sig"><span class="m">GET</span><span class="path">/api/check</span></div>
+    <p>Check one site against the filters. Returns a verdict per filter.</p>
+    <table>
+      <tr><th>Param</th><th>Type</th><th></th><th>Description</th></tr>
+      <tr><td><code>url</code></td><td>string</td><td><span class="req">required</span></td><td>A hostname or full URL. Reduced to its hostname — IPs and internal/private names are rejected.</td></tr>
+      <tr><td><code>checker</code></td><td>string</td><td><span class="opt">optional</span></td><td>Comma-separated filter ids to run a subset (see <code>/api/checkers</code>). Defaults to the full public set. Values outside the public set are ignored.</td></tr>
+      <tr><td><code>fresh</code></td><td>0&nbsp;|&nbsp;1</td><td><span class="opt">optional</span></td><td><code>1</code> skips the cache and forces a live re-check.</td></tr>
+    </table>
+    <pre><code><span class="c">curl</span> <span class="s">"https://check.halcyoncentral.com/api/check?url=nordvpn.com"</span></code></pre>
+    <pre><code>{
+  <span class="c">"url"</span>: <span class="s">"nordvpn.com"</span>,
+  <span class="c">"target"</span>: <span class="s">"nordvpn.com"</span>,
+  <span class="c">"queriedAt"</span>: <span class="s">"2026-12-30T20:30:00.000Z"</span>,
+  <span class="c">"summary"</span>: { <span class="c">"total"</span>: 16, <span class="c">"ok"</span>: 16, <span class="c">"errors"</span>: 0, <span class="c">"blocked"</span>: 14, <span class="c">"allowed"</span>: 2, <span class="c">"cached"</span>: 0 },
+  <span class="c">"results"</span>: [
+    { <span class="c">"checker"</span>: <span class="s">"fortiguard"</span>, <span class="c">"tier"</span>: 1, <span class="c">"ok"</span>: true, <span class="c">"blocked"</span>: true, <span class="c">"category"</span>: <span class="s">"Proxy Avoidance"</span>, <span class="c">"latencyMs"</span>: 182 },
+    { <span class="c">"checker"</span>: <span class="s">"cloudflare-family"</span>, <span class="c">"tier"</span>: 1, <span class="c">"ok"</span>: true, <span class="c">"blocked"</span>: false, <span class="c">"category"</span>: <span class="s">"—"</span>, <span class="c">"latencyMs"</span>: 41 }
+    <span class="p">// …one object per filter</span>
+  ]
+}</code></pre>
+    <table>
+      <tr><th>Result field</th><th>Meaning</th></tr>
+      <tr><td><code>checker</code></td><td>Filter id (see <code>/api/checkers</code>).</td></tr>
+      <tr><td><code>tier</code></td><td><code>1</code> vendor-global · <code>2</code> gateway · <code>3</code> single-district (treat as one-school-realistic, not authoritative).</td></tr>
+      <tr><td><code>ok</code></td><td><code>true</code> if a verdict was reached.</td></tr>
+      <tr><td><code>blocked</code></td><td><code>true</code> = the filter blocks the site; <code>false</code> = it's allowed.</td></tr>
+      <tr><td><code>category</code></td><td>The vendor's own category label, when available.</td></tr>
+      <tr><td><code>cached</code> / <code>stale</code></td><td>Served from cache; <code>stale</code> means a throttled backend returned its last known verdict.</td></tr>
+      <tr><td><code>rateLimited</code></td><td><code>true</code> if that filter's upstream was over its budget and wasn't probed — try again shortly.</td></tr>
+      <tr><td><code>error</code></td><td>Present when <code>ok</code> is <code>false</code>.</td></tr>
+    </table>
+  </div>
+
+  <div class="ep">
+    <div class="sig"><span class="m">GET</span><span class="path">/api/checkers</span></div>
+    <p>List the filters the public endpoint runs, with tier and notes.</p>
+    <pre><code>{
+  <span class="c">"defaultSet"</span>: [<span class="s">"fortiguard"</span>, <span class="s">"cisco"</span>, <span class="s">"…"</span>],
+  <span class="c">"checkers"</span>: [
+    { <span class="c">"name"</span>: <span class="s">"fortiguard"</span>, <span class="c">"tier"</span>: 1, <span class="c">"inDefault"</span>: true, <span class="c">"note"</span>: <span class="s">"global category oracle"</span> }
+  ]
+}</code></pre>
+  </div>
+
+  <div class="ep">
+    <div class="sig"><span class="m">GET</span><span class="path">/api/health</span></div>
+    <p>Service status.</p>
+    <pre><code>{ <span class="c">"ok"</span>: true }</code></pre>
+  </div>
+
+  <h2>Rate limits</h2>
+  <p class="lead">Keyless requests are limited per IP (<b>15/min</b>, <b>150/day</b>); a free key raises you to <b>60/min</b>, <b>2000/day</b> per key (see <a href="#auth">Authentication</a> above). Over the limit returns <code>429</code> with a <code>Retry-After</code> header. Cached results don't count against you, so caching repeated lookups keeps you well under.</p>
+
+  <h2>Example — JavaScript</h2>
+  <pre><code><span class="c">const</span> r = <span class="c">await</span> fetch(<span class="s">"https://check.halcyoncentral.com/api/check?url=" </span>+ encodeURIComponent(site));
+<span class="c">const</span> data = <span class="c">await</span> r.json();
+<span class="c">const</span> blocked = data.results.filter(v => v.ok && v.blocked).map(v => v.checker);
+console.log(site, <span class="s">"is blocked by"</span>, blocked.length, <span class="s">"of"</span>, data.summary.total);</code></pre>
+
+  <h2>Notes</h2>
+  <p class="lead">
+    Verdicts are a <b>live snapshot</b> — tenant-backed filters can flip when a district changes policy, so don't treat a result as permanent. Only the hostname is ever checked; Halcyon doesn't store what you look up. The API shape may gain fields over time, but existing ones won't change meaning.
+  </p>
+</div>
+
+<footer class="site-foot">
+  <div class="fb">
+    <div class="fbrow"><img src="/mark.svg" width="24" height="24" alt=""> Halcyon</div>
+    <p>The web unblocker that keeps working.</p>
+  </div>
+  <div class="fcols">
+    <div><b>Halcyon</b><a href="https://halcyoncentral.com/">Home</a><a href="/">Checker</a><a href="/api">API</a></div>
+    <div><b>Community</b><a href="https://discord.gg/n6AJJASUkd" target="_blank" rel="noopener">Discord</a><a href="https://github.com/Novaro1/halcyon" target="_blank" rel="noopener">Source</a></div>
+  </div>
+</footer>
+<p class="foot">Halcyon Checker is an independent tool and is not affiliated with or endorsed by any filter vendor listed.</p>
+</body>
+</html>
