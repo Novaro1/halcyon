@@ -46,6 +46,22 @@ check.halcyoncentral.com {
 	}
 }
 
+# Events microsite — a reusable static page for Halcyon community events (New
+# Year countdown, future drops, etc.). DNS for this host lives at Namecheap
+# (A -> this box). Caddy terminates TLS and serves static files from a host dir
+# mounted into the container at /srv/events (see docker-compose.yml). To reuse
+# the domain for a future event, just swap the files in deploy/events/.
+# Host-specific, so it wins over the :443 catch-all.
+events.halcyoncentral.com {
+	tls {
+		issuer acme
+		issuer zerossl {$ZEROSSL_API_KEY}
+	}
+	root * /srv/events
+	encode gzip zstd
+	file_server
+}
+
 # Redirect plain HTTP to HTTPS for any host (ACME challenges still handled).
 :80 {
 	redir https://{host}{uri} permanent

@@ -73,6 +73,9 @@ services:
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Static files for events.halcyoncentral.com (the reusable event microsite).
+      # Host dir is gitignored; deploy its contents with scp, not git.
+      - ./events:/srv/events:ro
       - caddy_data:/data # issued certs live here — persist them
       - caddy_config:/config
 

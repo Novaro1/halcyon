@@ -66,3 +66,6 @@ Thumbs.db
 # Local Netlify folder
 .netlify
 deploy/relay-vps/
+
+# Events microsite static files (deployed via scp, not git — avoids repo bloat/redistribution)
+deploy/events/
