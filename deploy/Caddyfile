@@ -57,6 +57,12 @@ events.halcyoncentral.com {
 		issuer acme
 		issuer zerossl {$ZEROSSL_API_KEY}
 	}
+	# Access log (JSON to stdout → captured by `docker compose logs caddy`) so we
+	# can see event traffic. Only this vhost logs; the proxy stays quiet.
+	log {
+		output stdout
+		format json
+	}
 	root * /srv/events
 	encode gzip zstd
 	file_server
